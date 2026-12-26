@@ -11,6 +11,7 @@ import androidx.media3.common.*;
 import androidx.media3.datasource.*;
 import androidx.media3.datasource.okhttp.OkHttpDataSource;
 import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.hls.HlsMediaSource;
 import androidx.media3.exoplayer.source.*;
@@ -60,7 +61,7 @@ final class NativePlayer extends FrameLayout implements Player.Listener {
     private LivePlaylist livePlaylist;
     private LiveTransfer directLive;
     private final Runnable liveDeadline=this::fallbackIfStalled;
-    private boolean disposed,prepared,firstFrame,actualPlayback;
+    private boolean disposed,released,prepared,firstFrame,actualPlayback;
     private long lastStart,firstPrepare;
     private PlaybackStart startup;
     private EarlySource early;
@@ -96,6 +97,7 @@ final class NativePlayer extends FrameLayout implements Player.Listener {
         casting=new CastController(this);
         setBackgroundColor(Color.BLACK);setClipChildren(true);
         comments=!lib.yes("rememberDm")||lib.yes("dm");auto=lib.yes("autoplay");
+        if(page.queue!=null&&(!page.queue.series()||page.queue.sequence.continuing))auto=true;
         rate=lib.yes("rememberSpeed")?lib.speed("speed"):1f;scaleMode=lib.number("fit");
         if(lib.yes("texture"))output=new TextureView(a);
         else{
@@ -104,9 +106,12 @@ final class NativePlayer extends FrameLayout implements Player.Listener {
             output=surface;
         }
         addView(output,pos(M,M,CENTER,0,0));
-        cover=Photos.make(a,page.clip.cover);addView(cover,box(M,M));
+        cover=Photos.make(a,page.clip.cover);cover.setBackgroundColor(Color.BLACK);addView(cover,box(M,M));
         androidx.media3.common.util.Log.setLogLevel(androidx.media3.common.util.Log.LOG_LEVEL_OFF);
-        ExoPlayer.Builder builder=new ExoPlayer.Builder(a);
+        // Change the rate at the audio output, including samples already queued when the finger lifts.
+        DefaultRenderersFactory renderers=new DefaultRenderersFactory(a)
+            .setEnableAudioOutputPlaybackParameters(!"live".equals(page.clip.kind));
+        ExoPlayer.Builder builder=new ExoPlayer.Builder(a,renderers);
         if("live".equals(page.clip.kind)){
             builder.setLoadControl(new DefaultLoadControl.Builder().setBufferDurationsMsForStreaming(
                 DefaultLoadControl.DEFAULT_MIN_BUFFER_MS,DefaultLoadControl.DEFAULT_MAX_BUFFER_MS,
@@ -133,7 +138,11 @@ final class NativePlayer extends FrameLayout implements Player.Listener {
         addView(skipButton,pos(W,dp(37),BOTTOM|RIGHT,dp(14),dp(62)));
         alert=multi(label(a,"",14,WHITE),4);pad(alert,14,9,14,9);alert.setMaxWidth(dp(304));alert.setBackground(round(0xc5222222,7));
         alert.setVisibility(GONE);addView(alert,pos(W,W,CENTER,0,0));
-        chrome.show(true);
+        if(auto&&!page.plain){
+            cover.setVisibility(GONE);
+            busy.setAlpha(0);busy.postDelayed(()->busy.setAlpha(1),450);
+            chrome.show(false);
+        }else chrome.show(true);
     }
     private EpisodeSkips.Mark currentMark(){
         if(disposed||live||!prepared||!ready||waiting||finished||item().episodeId<=0
@@ -207,7 +216,7 @@ final class NativePlayer extends FrameLayout implements Player.Listener {
         ready=prepared=firstFrame=actualPlayback=finished=renewed=false;
         jumps.reset();skipButton.setVisibility(GONE);
         seekStarted=lastSeekMs=-1;
-        if(held){held=false;engine.setPlaybackSpeed(rate);}
+        if(held)longSpeed(false);
         engine.stop();engine.clearMediaItems();cover.setAlpha(1);
         lastTick=SystemClock.elapsedRealtime();lastMark=-1;lastPosition=0;mirror=0;audio=0;selected=-1;
         identity=Session.active;media=null;
@@ -232,7 +241,9 @@ final class NativePlayer extends FrameLayout implements Player.Listener {
         if(!local&&!live&&c.cid<=0){fail("未能取得视频信息",owner::details);return;}
         if(local)c.position=lib.localProgress(c.uri);
         target=local?0:live?Streams.liveSetting(lib):Streams.setting(lib,prefKey);
-        if(!c.cover.isEmpty()){cover.setVisibility(VISIBLE);Photos.bind(cover,c.cover);}else cover.setVisibility(GONE);
+        if(!c.cover.isEmpty()&&!(current==1&&auto&&!owner.plain)){
+            cover.setVisibility(VISIBLE);Photos.bind(cover,c.cover);
+        }else cover.setVisibility(GONE);
         busy.setVisibility(VISIBLE);waiting=true;alert.setVisibility(GONE);chrome.refresh();
         keepPlaying=requestedPlay=auto;seekWhenReady=lib.yes("resume")?c.position*1000L:0L;
         if(live)barrage.bindLive(comments);else barrage.bind(canDanmaku()?c.cid:0,comments);
@@ -351,7 +362,9 @@ final class NativePlayer extends FrameLayout implements Player.Listener {
         engine.setMediaSource(source,live?C.TIME_UNSET:seekWhenReady);engine.setPlaybackSpeed(live?1f:rate);
         engine.setPlayWhenReady(keepPlaying&&canPlay());engine.prepare();
         if(directLive!=null)postDelayed(liveDeadline,LiveQuality.remainingStartMs(0,false));
-        chrome.refresh();chrome.show(true);keepScreen();
+        chrome.refresh();
+        if(!play||generation!=1||owner.plain)chrome.show(true);
+        keepScreen();
     }
     @Override public void onEvents(Player player,Player.Events events){if(!disposed)controls.update();}
     @Override public void onPlaybackStateChanged(int state){
@@ -388,7 +401,7 @@ final class NativePlayer extends FrameLayout implements Player.Listener {
         if(!playing)barrage.freeze();
         else if(!listening)syncBarrageClock();
         if(playing){actualPlayback=true;keepPlaying=true;showForMoment();}
-        else if(!engine.getPlayWhenReady()&&prepared&&!finished){checkpoint(false);chrome.show(true);}
+        else if(!engine.getPlayWhenReady()&&prepared&&!finished){checkpoint(false);if(foreground)chrome.show(true);}
         keepScreen();chrome.refresh();
     }
     @Override public void onPlayWhenReadyChanged(boolean p,int why){
@@ -653,18 +666,18 @@ final class NativePlayer extends FrameLayout implements Player.Listener {
     }
     void setRate(float speed){
         if(live||disposed||!owner.current()||speed<.5f||speed>3f)return;
+        if(held)longSpeed(false);
         rate=speed;
         if(lib.yes("rememberSpeed"))lib.p.edit().putFloat("speed",rate).apply();
         engine.setPlaybackSpeed(rate);syncBarrageClock();chrome.refresh();note("播放倍速 "+rate+"×");
     }
     void longSpeed(boolean begin){
-        if(live||disposed||locked||!prepared)return;
-        if(begin&&!engine.isPlaying())return;
-        held=begin;float selected=lib.speed("holdSpeed");
-        engine.setPlaybackSpeed(begin?selected:rate);
+        if(disposed||begin==held)return;
+        if(begin&&(live||locked||!prepared||!foreground||!engine.isPlaying()))return;
+        held=begin;
+        engine.setPlaybackSpeed(begin?lib.speed("holdSpeed"):rate);
         syncBarrageClock();
-        if(begin){chrome.show(false);chrome.notice(selected+"×  快进中",60000);}
-        else chrome.notice("恢复 "+rate+"×",750);
+        chrome.fastForward(begin);
     }
     private void resetBarrageClock(){
         if(!live&&canDanmaku()){barrage.resetClock();syncBarrageClock();}
@@ -676,14 +689,11 @@ final class NativePlayer extends FrameLayout implements Player.Listener {
             barrage.time(pos,engine.isPlaying(),speed);
         }
     }
-    void setVolume(float value){
-        engine.setVolume(Math.max(0,Math.min(1,value)));chrome.refresh();
-    }
     void toggleDanmaku(){
         comments=!comments;
         if(lib.yes("rememberDm"))lib.option("dm",comments);
         barrage.enable(comments);syncBarrageClock();
-        if(owner.dm!=null){owner.dm.style(comments?"dmOn":"dmOff",comments?sub:muted);owner.dm.setSelected(comments);}
+        owner.updateDanmaku();
         chrome.refresh();
         if(comments&&item().offlineVideo()&&item().cacheDanmaku<0)note("可在视频右侧的更多菜单中补存弹幕");
         else note(comments?"弹幕已开启":"弹幕已关闭");
@@ -813,6 +823,8 @@ final class NativePlayer extends FrameLayout implements Player.Listener {
     }
     void fullscreen(boolean on){
         if(disposed)return;
+        a.finishTransition();
+        if(held)longSpeed(false);
         full=on;locked=false;owner.layoutPlayer(on||inPip);
         boolean vertical=(ready?ratio<1:item().orientation==2)&&lib.yes("verticalFull");
         a.setRequestedOrientation(on&&!vertical?ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE:ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
@@ -891,9 +903,10 @@ final class NativePlayer extends FrameLayout implements Player.Listener {
     }
     void suspend(){
         if(disposed)return;
+        if(held)longSpeed(false);
         foreground=false;casting.suspend();
         if(inPip||entered||a.isInPictureInPictureMode())return;
-        checkpoint(false);if(held)longSpeed(false);
+        checkpoint(false);
         if(prepared)keepPlaying=engine.getPlayWhenReady()&&!finished;
         removeCallbacks(tick);removeCallbacks(dismiss);
         barrage.freeze();chrome.resetTouch();chrome.resetBrightness();setKeepScreenOn(false);
@@ -906,16 +919,21 @@ final class NativePlayer extends FrameLayout implements Player.Listener {
         controls.update();
     }
     void stopPending(){if(job!=null)job.cancel(true);}
-    void release(){
+    void retire(){
         if(disposed)return;
         closeOptions();casting.release();removeCallbacks(liveDeadline);
         checkpoint(false);disposed=true;generation++;stopPending();removeCallbacks(halt);removeCallbacks(tick);removeCallbacks(dismiss);
-        chrome.resetTouch();chrome.resetBrightness();barrage.close();captions.clear();
+        chrome.resetTouch();chrome.resetBrightness();
         controls.release();engine.removeListener(this);
+        setKeepScreenOn(false);
+    }
+    void release(){
+        if(released)return;
+        retire();released=true;
+        barrage.close();captions.clear();
         if(output instanceof SurfaceView)engine.clearVideoSurfaceView((SurfaceView)output);
         else engine.clearVideoTextureView((TextureView)output);
         engine.release();
         if(full&&!a.isFinishing())a.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
-        setKeepScreenOn(false);
     }
 }

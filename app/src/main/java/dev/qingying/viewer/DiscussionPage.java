@@ -25,6 +25,7 @@ final class DiscussionPage extends Page {
     }
     PostCard card(){return new PostCard(this,item,true);}
     @Override void accountChanged(){comments.accountChanged();}
+    @Override boolean back(){return comments.closeThread();}
     void jumpToComments(){
         if(!current()||target.disabled)return;
         int top=comments.head.getTop();

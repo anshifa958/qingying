@@ -3,9 +3,16 @@ package dev.qingying.viewer;
 import java.util.*;
 import java.util.regex.*;
 
-/** Position math shared by the scrub preview, comment links and chapter links. Times are seconds. */
+/** Position math shared by the scrub preview, comment links and chapter links. */
 final class Timeline {
     private Timeline(){}
+    // Approximate the measured half-screen swipes of 34.5s, 39s and 48.6s for
+    // 217s, 417s and 1048s videos. Only the slider maps to the entire duration.
+    static long swipe(long originMs,long durationMs,float screenFraction){
+        if(durationMs<=0)return 0;
+        double spanMs=Math.min(durationMs,Math.min(180000,45000+1620*Math.sqrt(durationMs/1000.0)));
+        return Math.max(0,Math.min(durationMs,originMs+Math.round(screenFraction*spanMs)));
+    }
     static final class Link {
         final int start,end,seconds;
         Link(int a,int b,int value){start=a;end=b;seconds=value;}

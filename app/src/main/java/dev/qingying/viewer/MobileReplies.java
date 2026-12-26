@@ -2,6 +2,7 @@ package dev.qingying.viewer;
 
 import java.io.*;
 import java.nio.charset.StandardCharsets;
+import java.util.HashSet;
 import org.json.*;
 import static dev.qingying.viewer.CommunityRpc.*;
 
@@ -40,7 +41,10 @@ final class MobileReplies {
                 pinned.put(item(in.child(),true));
             }else if(detail&&k==3){
                 Proto parent=in.child();valid=true;
-                while(parent.next())if(parent.field==1)rows.put(item(parent.child(),false));
+                while(parent.next()){
+                    if(parent.field==1)rows.put(item(parent.child(),false));
+                    else if(parent.field==11)count=parent.number;
+                }
             }else if(k==(detail?8:20)){
                 Proto cursor=in.child();
                 while(cursor.next())if(cursor.field==1)next=cursor.text();
@@ -48,8 +52,28 @@ final class MobileReplies {
         }
         if(!valid)throw new IOException("Missing reply list");
         JSONObject page=new JSONObject().put("next_offset",end||next.equals(offset)?"":next);
-        if(count>=0)page.put("acount",count);
+        if(count>=0)page.put(detail?"rcount":"acount",count);
         return new JSONObject().put("page",page).put("top_replies",pinned).put("replies",rows);
+    }
+    // DetailList may return a fresh offset even after the last child. Count only
+    // distinct server replies, excluding the parent and locally inserted posts.
+    static final class ThreadPages {
+        private final HashSet<String> received=new HashSet<>();
+        private long total;
+        ThreadPages(JSONObject root){total=root.optLong("rcount",-1);}
+        String next(JSONObject data){
+            JSONObject page=data.optJSONObject("page");
+            if(page==null)return "";
+            total=page.optLong("rcount",total);
+            int before=received.size();
+            JSONArray rows=data.optJSONArray("replies");
+            for(int i=0;rows!=null&&i<rows.length();i++){
+                String id=ReplyTarget.reply(rows.optJSONObject(i));
+                if(!id.isEmpty())received.add(id);
+            }
+            if(received.size()==before||total>=0&&received.size()>=total)return "";
+            return Clip.field(page,"next_offset");
+        }
     }
     private static JSONObject item(Proto in,boolean children)throws IOException,JSONException{
         JSONObject row=new JSONObject();JSONArray nested=new JSONArray();

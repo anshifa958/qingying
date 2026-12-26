@@ -10,6 +10,8 @@ final class Glyph extends View {
     private static final Map<String,String> DATA=new HashMap<>();
     private static final Map<String,Path> paths=new HashMap<>();
     static{
+        set("dmFrame","M 10.1 20.4 L 6.6 20.4 Q 1.5 20.4 1.5 15.6 L 1.5 10.3 Q 1.5 5.5 6.5 5.5 L 15.4 5.5 Q 20.3 5.5 20.3 10.3 L 20.3 12.5");
+        set("dmCheck","M 12.4 18.8 L 15.6 22 L 21.6 15.4");
         set("repeat","M 5 17 C 0 15 1 6 7 6 L 14 6 M 11 3 L 14 6 L 11 9 M 19 7 C 24 9 23 18 17 18 L 10 18 M 13 15 L 10 18 L 13 21");
         set("speed","M 3 6 Q 3 4 5 5 L 13 11 Q 14 12 13 13 L 5 19 Q 3 20 3 18 Z M 12 9 L 12 6 Q 12 4 14 5 L 22 11 Q 23 12 22 13 L 14 19 Q 12 20 12 18 L 12 15");
         set("ratio","M 4 5 L 20 5 Q 22 5 22 7 L 22 17 Q 22 19 20 19 L 4 19 Q 2 19 2 17 L 2 7 Q 2 5 4 5 Z M 6 12 L 6 9 L 10 9 M 14 15 L 18 15 L 18 12");
@@ -130,15 +132,22 @@ final class Glyph extends View {
         }
         if(key.equals("coin"))c.drawCircle(12,12,10,p);
         if(key.equals("dmOn")||key.equals("dmOff")){
-            p.setStrokeWidth(1.8f);c.drawRoundRect(2.5f,5.3f,21.5f,20,3.3f,3.3f,p);
-            c.drawLine(7.1f,1.5f,10.8f,5.3f,p);c.drawLine(16.9f,1.5f,13.2f,5.3f,p);
-            p.setTextSize(11.5f);p.setStyle(Paint.Style.FILL);p.setTextAlign(Paint.Align.CENTER);
-            p.setTypeface(Typeface.DEFAULT_BOLD);c.drawText("弹",11.9f,16.9f,p);
-            if(key.equals("dmOn")){
-                p.setColor(Ui.surface);c.drawCircle(19.2f,19.5f,5.1f,p);
-                p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(1.8f);p.setColor(Ui.PINK);
-                c.drawLine(15.8f,19.2f,18.1f,21.5f,p);c.drawLine(18.1f,21.5f,22.8f,16.9f,p);
-            }else{p.setStrokeWidth(1.7f);c.drawLine(3,21,21,4,p);}
+            boolean on=key.equals("dmOn");
+            p.setStrokeWidth(1.45f);c.drawPath(path("dmFrame"),p);
+            p.setStrokeWidth(2.1f);c.drawLine(6.6f,2.4f,8.7f,5.3f,p);c.drawLine(14.9f,2.4f,12.8f,5.3f,p);
+            p.setTextSize(11.4f);p.setStyle(Paint.Style.FILL);p.setTextAlign(Paint.Align.CENTER);
+            p.setTypeface(Typeface.DEFAULT_BOLD);
+            c.save();
+            if(!on)c.clipOutRect(11.8f,13.1f,24,24);
+            c.drawText("弹",10.9f,16.9f,p);c.restore();
+            p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(1.5f);
+            if(on){
+                if(color!=Ui.WHITE)p.setColor(Ui.PINK);
+                c.drawPath(path("dmCheck"),p);
+            }else{
+                c.drawCircle(17.5f,18,3.8f,p);
+                c.drawLine(14.9f,15.4f,20.1f,20.6f,p);
+            }
         }
         if(key.equals("pause"))p.setStrokeWidth(4.6f);
         if(key.equals("nowPlaying"))p.setStrokeWidth(3.4f);

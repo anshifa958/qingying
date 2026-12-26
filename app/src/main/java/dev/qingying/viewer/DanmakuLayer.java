@@ -263,7 +263,8 @@ final class DanmakuLayer extends View {
     }
     @Override protected void onDraw(Canvas c){
         if(!enabled||!live&&(cid==0||!clock.ready())||getWidth()==0)return;
-        long stamp=SystemClock.uptimeMillis();
+        // Use the frame timestamp even when the UI thread starts drawing late.
+        long stamp=isAttachedToWindow()?getDrawingTime():SystemClock.uptimeMillis();
         long now=live?stamp-origin:(long)clock.position(stamp);
         long travel=live?now:(long)clock.scroll(stamp);
         float px=fontSize();

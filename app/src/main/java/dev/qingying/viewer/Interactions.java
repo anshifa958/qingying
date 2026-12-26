@@ -1,8 +1,8 @@
 package dev.qingying.viewer;
 
 import android.app.*;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
-import android.text.InputFilter;
 import android.view.*;
 import android.widget.*;
 import org.json.*;
@@ -283,15 +283,29 @@ final class Interactions {
         ReplyTarget target=dm?null:list.target();
         long pos=dm?video.player.engine.getCurrentPosition():0,cid=dm?video.clip.cid:0;
         String bv=dm?video.clip.bv:"";
-        Dialog d=Panels.dialog(a,true);LinearLayout body=Panels.sheet(a);pad(body,14,0,14,16);
-        String recipient=parent==null?"":parent.name;
-        String title=dm?"发送弹幕  ·  "+time((int)(pos/1000)):parent==null?"发表评论":recipient.isEmpty()?"回复评论":"回复 @"+recipient;
-        LinearLayout row=row(a);row.addView(strong(text(a,title,16,ink)),weight(0,M));
-        TextView send=pill(a,"发送",true,()->{});row.addView(send,lin(W,dp(32)));body.addView(row,lin(M,dp(46)));
-        EditText input=new EditText(a);input.setMinLines(dm?1:3);input.setMaxLines(6);input.setTextSize(15);input.setTextColor(ink);input.setHintTextColor(muted);
-        input.setHint(dm?"发个友善的弹幕吧":recipient.isEmpty()?"友善评论，真诚交流":"回复 @"+recipient);
-        input.setBackground(round(surface,7));pad(input,12,10,12,10);
-        input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(dm?100:1000)});body.addView(input,lin(M,W));
+        Dialog d=Panels.discussion(a);
+        ComposerInput input=new ComposerInput(a,d,dm);
+        LinearLayout body;
+        TextView send=pill(a,"发送",true,()->{});
+        if(dm){
+            send.setContentDescription("发送弹幕");
+            input.setHint("发个友善的弹幕见证当下");
+            body=input.danmakuBar(a,time((int)(pos/1000)),send);
+            video.composing(true);
+        }else{
+            body=col(a);pad(body,14,5,14,16);
+            GradientDrawable background=round(pale,0);
+            float r=dp(13);
+            background.setCornerRadii(new float[]{r,r,r,r,0,0,0,0});
+            body.setBackground(background);
+            String recipient=parent==null?"":parent.name;
+            String title=parent==null?"发表评论":recipient.isEmpty()?"回复评论":"回复 @"+recipient;
+            LinearLayout row=row(a);row.addView(strong(text(a,title,16,ink)),weight(0,M));
+            row.addView(send,lin(W,dp(32)));body.addView(row,lin(M,dp(46)));
+            input.setMinLines(3);input.setMaxLines(6);input.setTextSize(15);
+            input.setHint(recipient.isEmpty()?"友善评论，真诚交流":"回复 @"+recipient);
+            input.setBackground(round(surface,7));pad(input,12,10,12,10);body.addView(input,lin(M,W));
+        }
         send.setEnabled(false);send.setAlpha(.48f);
         input.addTextChangedListener(new android.text.TextWatcher(){
             public void beforeTextChanged(CharSequence s,int start,int count,int after){}
@@ -303,14 +317,14 @@ final class Interactions {
         });
         click(send,()->{
             String content=input.getText().toString().trim();
-            if(content.isEmpty()||!d.isShowing()||!page.current())return;
-            if(actor==null||actor!=Session.active){toast(a,"账号已变化，请重新打开");d.dismiss();return;}
+            if(content.isEmpty()||input.closing()||!d.isShowing()||!page.current())return;
+            if(actor==null||actor!=Session.active){toast(a,"账号已变化，请重新打开");input.close();return;}
             if(dm&&video.clip.cid!=cid){toast(a,"分集已切换，请重新选择发送时间");return;}
             if(!dm&&(list.target().disabled||!target.query().equals(list.target().query()))){toast(a,"评论区已变化，请重新打开");return;}
             String bodyText=dm?"type=1&oid="+cid+"&bvid="+Uri.encode(bv)+"&msg="+Uri.encode(content)+
                 "&mode=1&pool=0&progress="+pos+"&color=16777215&fontsize=25&rnd="+System.currentTimeMillis()*1000:
                 target.message(content,parent);
-            send.setEnabled(false);d.dismiss();
+            send.setEnabled(false);input.close();
             String path=dm?"/x/v2/dm/post":"/x/v2/reply/add";
             // Closing the page after tapping Send must not discard the server receipt.
             Bili.load(()->Bili.post(path,bodyText,actor),response->{
@@ -330,9 +344,8 @@ final class Interactions {
                 }
             },why->{if(actor==Session.active&&!page.ended)toast(a,why);});
         });
-        d.setOnDismissListener(v->keyboard(input,false));
-        d.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE|WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
-        Panels.show(d,body,M,W);keyboard(input,true);
+        d.setOnDismissListener(v->{if(dm)video.composing(false);});
+        input.open(body);
     }
     private Interactions(){}
 }

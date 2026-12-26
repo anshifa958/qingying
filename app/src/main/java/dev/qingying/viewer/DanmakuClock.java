@@ -22,12 +22,13 @@ final class DanmakuClock {
     void freeze(long stamp){
         anchor=position(stamp);scrollAnchor=scroll(stamp);base=stamp;running=false;
     }
-    // Integrate the linear change of speed. A release during the ramp starts
-    // from the current position and velocity, not the last requested speed.
+    // Integrate a smoothstep curve so acceleration also eases to zero at both ends.
+    // A release during the ramp starts from the current position and velocity.
     private double travel(long stamp){
         if(!running)return 0;
         long dt=Math.max(0,stamp-base),ramp=Math.min(dt,RAMP_MS);
-        return rate*dt+(from-rate)*ramp*(1-ramp/(2.0*RAMP_MS));
+        double t=ramp/(double)RAMP_MS;
+        return rate*dt+(from-rate)*ramp*(1-t*t*(1-.5*t));
     }
     // Correct when new lines appear against the media clock. An audio buffer
     // draining at the old rate must never slow down text already on screen.
@@ -38,7 +39,7 @@ final class DanmakuClock {
     double velocity(long stamp){
         if(!running)return 0;
         double fraction=Math.min(1,Math.max(0,stamp-base)/(double)RAMP_MS);
-        return from+(rate-from)*fraction;
+        return from+(rate-from)*fraction*fraction*(3-2*fraction);
     }
     /** Returns true only when the overlay must be rebuilt at a new media position. */
     boolean sample(long stamp,long mediaMs,boolean playing,float speed){

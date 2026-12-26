@@ -372,6 +372,19 @@ final class SearchLab {
         JSONObject nested=thread.getJSONArray("replies").getJSONObject(0);
         check(thread.getJSONObject("page").getString("next_offset").isEmpty()&&new ReplyTarget.Recipient(nested,row).root.equals("78")
             &&ReplyTarget.reply(nested).equals("81"),"DetailList end and recipient");
+        JSONObject single=MobileReplies.decode(message(3,root,8,message(1,"extra")),true,"");
+        check(new MobileReplies.ThreadPages(row).next(single).isEmpty(),"Complete thread ignores a trailing offset");
+        JSONObject partial=MobileReplies.decode(message(3,message(1,child,11,2),8,message(1,"more")),true,"");
+        MobileReplies.ThreadPages pages=new MobileReplies.ThreadPages(row);
+        check("more".equals(pages.next(partial)),"Newer DetailList count keeps a real second page");
+        JSONObject last=MobileReplies.decode(message(3,message(1,message(2,82)),8,message(1,"extra")),true,"more");
+        check(pages.next(last).isEmpty(),"Stop once both distinct children arrived across pages");
+        pages=new MobileReplies.ThreadPages(row);
+        pages.next(partial);
+        check(pages.next(partial).isEmpty(),"Repeated children do not keep a thread open");
+        check(new MobileReplies.ThreadPages(row).next(MobileReplies.decode(
+            message(3,message(11,5),8,message(1,"extra")),true,"")).isEmpty(),"Empty detail page stops");
+        check(new MobileReplies.ThreadPages(row).next(last).isEmpty(),"Fallback to count in the parent preview");
         java.io.ByteArrayOutputStream compressed=new java.io.ByteArrayOutputStream();
         try(java.util.zip.GZIPOutputStream gzip=new java.util.zip.GZIPOutputStream(compressed)){gzip.write(page);}
         java.io.ByteArrayOutputStream wire=new java.io.ByteArrayOutputStream();

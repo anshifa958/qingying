@@ -16,7 +16,7 @@ public final class DanmakuClockTest {
         near(c.position(500),1500,"position continuous");
         near(c.velocity(500),1,"initial velocity");
         near(c.velocity(550),1.5,"ramp midpoint");
-        near(c.position(550),1562.5,"integrated position");
+        near(c.position(550),1559.375,"integrated position");
         c.sample(550,1600,true,2);
         near(c.velocity(600),2,"periodic sample does not restart ramp");
         near(c.position(600),1650,"ramp end");
@@ -27,8 +27,8 @@ public final class DanmakuClockTest {
         near(c.position(800),2000,"no accumulated drift");
         c.sample(1000,2200,true,3);
         c.sample(1025,2275,true,1);
-        near(c.velocity(1025),1.5,"quick release continues instantaneous speed");
-        near(c.position(1025),2231.25,"quick release continues instantaneous position");
+        near(c.velocity(1025),1.3125,"quick release continues instantaneous speed");
+        near(c.position(1025),2227.734375,"quick release continues instantaneous position");
         near(c.velocity(1125),1,"quick release restored");
     }
     private static void rateOptions(){
@@ -51,6 +51,25 @@ public final class DanmakuClockTest {
                     check(Math.abs((85000-start)/(double)b-offset/(double)a)<.00015,"preserve line position");
                 }
             }
+        }
+    }
+    private static void releaseFrames(){
+        for(float normal:new float[]{.5f,1f,1.5f,2f}){
+            DanmakuClock c=new DanmakuClock();
+            c.sample(0,0,true,normal);
+            c.sample(100,Math.round(normal*100),true,3);
+            double last=c.scroll(900);
+            c.sample(900,Math.round(last)-180,true,normal);
+            near(c.scroll(900),last,"release preserves the last rendered position");
+            double velocity=3;
+            for(int frame=1;frame<=20;frame++){
+                int time=900+Math.round(frame*1000/120f);
+                if(frame==4)c.sample(time,Math.round(last)-100,true,normal);
+                check(c.scroll(time)>last,"rolling text never reverses on release");
+                check(c.velocity(time)<=velocity&&c.velocity(time)>=normal,"smooth deceleration without undershoot");
+                velocity=c.velocity(time);last=c.scroll(time);
+            }
+            near(velocity,normal,"restore the viewer's selected speed");
         }
     }
     private static void audioLag(){
@@ -128,7 +147,7 @@ public final class DanmakuClockTest {
         }
     }
     public static void main(String[] args){
-        holdAndRelease();rateOptions();audioLag();slowAndPause();wakeups();
+        holdAndRelease();rateOptions();releaseFrames();audioLag();slowAndPause();wakeups();
         System.out.println("PASS "+checks+" danmaku clock checks.");
     }
 }

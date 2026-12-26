@@ -13,6 +13,8 @@ final class PullScroll extends ScrollView {
     float x,y,dy;
     boolean candidate,pulling;
     Runnable onRefresh;
+    interface PullIndicator {void move(float fraction);}
+    PullIndicator indicator;
     TextView hint;
     private LinearLayout body;
     private LinearLayout anchoredRows;
@@ -89,7 +91,8 @@ final class PullScroll extends ScrollView {
                 super.dispatchTouchEvent(cancel);cancel.recycle();
             }
             if(pulling){
-                stretch(Math.min(dp(82),Math.round(Math.max(0,dy-slop)*.51f)));
+                if(indicator!=null)indicator.move(Math.max(0,dy)/dp(84));
+                else stretch(Math.min(dp(82),Math.round(Math.max(0,dy-slop)*.51f)));
                 return true;
             }
         }else if(action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL){
@@ -97,6 +100,7 @@ final class PullScroll extends ScrollView {
             if(pulling){
                 pulling=false;getParent().requestDisallowInterceptTouchEvent(false);
                 if(action==MotionEvent.ACTION_UP&&dy>=dp(84)&&onRefresh!=null)onRefresh.run();
+                if(indicator!=null)indicator.move(0);
                 reset();return true;
             }
         }

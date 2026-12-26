@@ -1,6 +1,5 @@
 package dev.qingying.viewer;
 
-import android.content.res.ColorStateList;
 import android.graphics.*;
 import android.graphics.drawable.*;
 import android.view.*;
@@ -20,6 +19,7 @@ final class PlayerChrome extends FrameLayout {
     final TextView title,clock,toast,quality,speed,episodes,live,composer;
     final SeekBar slider;
     final SeekPreview storyboard;
+    private final View seekShade;
     final ProgressBar trace;
     private final Paint markPaint=new Paint(Paint.ANTI_ALIAS_FLAG);
     private EpisodeSkips marks=EpisodeSkips.NONE;
@@ -32,7 +32,12 @@ final class PlayerChrome extends FrameLayout {
     private boolean twoRows;
     private int drag;
     private long at,preview;
-    private float originalBrightness=-2,startLight,volume;
+    private final PlayerLevels levels;
+    private final LinearLayout fast;
+    private final int slop;
+    private float downX,downY;
+    private boolean cancelledTap,cancelledSlider;
+    private final Runnable hold=this::startHold;
     private final Runnable clear=this::clearNote;
     private void clearNote(){toast.setVisibility(GONE);}
     PlayerChrome(NativePlayer player){
@@ -49,6 +54,9 @@ final class PlayerChrome extends FrameLayout {
         pip=button(a,"pip",WHITE,21,"画中画",p::pip);top.addView(pip,lin(dp(40),M));
         more=button(a,"more",WHITE,22,"播放选项",p::more);top.addView(more,lin(dp(41),M));
         addView(top,pos(M,dp(55),TOP,0,0));
+        seekShade=new View(a);
+        seekShade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{0x85000000,0}));
+        seekShade.setVisibility(GONE);addView(seekShade,pos(M,dp(108),TOP,0,0));
         lower=col(a);lower.setGravity(BOTTOM);
         lower.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{0,0xa3000000}));
         chapterLink=row(a);chapterLink.setVisibility(GONE);
@@ -61,15 +69,26 @@ final class PlayerChrome extends FrameLayout {
         toggle=button(a,"play",WHITE,19,"播放",p::toggle);buttons.addView(toggle,lin(dp(42),M));
         next=button(a,"skipNextSolid",WHITE,19,"下一集",()->p.owner.step(1));buttons.addView(next,lin(dp(41),M));
         slider=new SeekBar(a){
+            @Override public boolean onTouchEvent(MotionEvent event){
+                cancelledSlider=event.getActionMasked()==MotionEvent.ACTION_CANCEL;
+                return super.onTouchEvent(event);
+            }
             @Override protected synchronized void onDraw(Canvas canvas){
+                float start=getPaddingLeft(),width=getWidth()-start-getPaddingRight();
+                float center=(getHeight()+getPaddingTop()-getPaddingBottom())*.5f;
+                float half=dp(seeking()?4:2)*.5f;
+                markPaint.setColor(0x4dffffff);
+                canvas.drawRect(start,center-half,start+width,center+half,markPaint);
+                markPaint.setColor(0x70ffffff);
+                canvas.drawRect(start,center-half,start+width*getSecondaryProgress()/getMax(),center+half,markPaint);
+                markPaint.setColor(PINK);
+                canvas.drawRect(start,center-half,start+width*getProgress()/getMax(),center+half,markPaint);
                 super.onDraw(canvas);drawMarks(canvas,this,true);
             }
         };
         slider.setLayoutDirection(LAYOUT_DIRECTION_LTR);
         slider.setMax(10000);slider.setSplitTrack(false);slider.setKeyProgressIncrement(200);
-        slider.setProgressTintList(ColorStateList.valueOf(PINK));
-        slider.setProgressBackgroundTintList(ColorStateList.valueOf(0x65ffffff));
-        slider.setSecondaryProgressTintList(ColorStateList.valueOf(0xa6ffffff));slider.setThumb(new Handle());
+        slider.setBackground(null);slider.setProgressDrawable(new ColorDrawable(CLEAR));slider.setThumb(new Handle());
         slider.setThumbTintList(null);slider.setContentDescription("播放进度");pad(slider,9,0,9,0);
         buttons.addView(slider,weight(0,M));
         slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
@@ -79,12 +98,11 @@ final class PlayerChrome extends FrameLayout {
                 if(scrubbing)seekHint();else p.seek(preview);
             }
             public void onStartTrackingTouch(SeekBar v){
-                scrubbing=true;preview=p.engine.getCurrentPosition();p.removeCallbacks(p.dismiss);
-                getParent().requestDisallowInterceptTouchEvent(true);
+                scrubbing=true;preview=p.engine.getCurrentPosition();
+                seekHint();
             }
             public void onStopTrackingTouch(SeekBar v){
-                scrubbing=false;storyboard.cancel();getParent().requestDisallowInterceptTouchEvent(false);
-                p.seek(preview);clearNote();p.showForMoment();
+                if(scrubbing)finishSeek(!cancelledSlider);
             }
         });
         clock=label(a,"00:00/00:00",10,WHITE);pad(clock,3,0,5,0);clock.setShadowLayer(2,0,1,0x99000000);buttons.addView(clock,lin(W,M));
@@ -97,13 +115,13 @@ final class PlayerChrome extends FrameLayout {
         dm=button(a,"dm",WHITE,20,"切换弹幕",p::toggleDanmaku);shortcuts.addView(dm,lin(dp(41),M));
         dm.setOnLongClickListener(v->{p.barrage.settings(p);return true;});
         dmSettings=button(a,"settings",WHITE,18,"弹幕设置",()->p.barrage.settings(p));shortcuts.addView(dmSettings,lin(dp(41),M));
-        composer=label(a,"发个友善的弹幕见证当下",14,0xff555555);composer.setSingleLine(true);
+        composer=label(a,"发个友善的弹幕见证当下",13,0xff484c53);composer.setSingleLine(true);
         composer.setEllipsize(android.text.TextUtils.TruncateAt.END);composer.setGravity(CENTER_VERTICAL|LEFT);
-        composer.setBackground(round(0xffdedede,18));pad(composer,12,0,12,0);
+        composer.setBackground(round(0xccffffff,15));pad(composer,12,0,12,0);
         composer.setContentDescription("发送弹幕");click(composer,()->{
             if(p.live){if(p.owner.livePanel!=null)p.owner.livePanel.compose();}
             else Interactions.danmaku(p.owner);
-        });shortcuts.addView(composer,weight(0,M));
+        });shortcuts.addView(composer,weight(0,dp(30)));
         episodes=action("选集",p.owner::listMenu);shortcuts.addView(episodes,lin(W,M));
         speed=action("倍速",p::speed);shortcuts.addView(speed,lin(W,M));
         quality=action("画质",p::quality);shortcuts.addView(quality,lin(W,M));
@@ -126,76 +144,118 @@ final class PlayerChrome extends FrameLayout {
         toast=multi(label(a,"",13,WHITE),2);toast.setVisibility(GONE);toast.setBackground(round(0xb3000000,6));pad(toast,12,7,12,7);
         addView(toast,pos(W,W,CENTER,0,0));
         storyboard=new SeekPreview(p);addView(storyboard,pos(W,W,CENTER,0,0));
+        levels=new PlayerLevels(a);addView(levels,pos(dp(188),dp(56),CENTER,0,0));
+        fast=row(a);fast.setBackground(round(0x66000000,16));pad(fast,11,0,11,0);
+        fast.addView(new FastArrows(a),lin(dp(40),M));
+        fast.addView(label(a,"倍速播放中",12.5f,WHITE),lin(W,M));
+        fast.setVisibility(INVISIBLE);addView(fast,pos(W,dp(30),TOP|CENTER_HORIZONTAL,0,dp(13)));
+        slop=ViewConfiguration.get(a).getScaledTouchSlop();
         detector=new GestureDetector(a,new GestureDetector.SimpleOnGestureListener(){
             @Override public boolean onDown(MotionEvent e){
-                drag=0;at=p.engine.getCurrentPosition();volume=p.engine.getVolume();
-                float current=a.getWindow().getAttributes().screenBrightness;
-                startLight=current<0?systemLight():current;return true;
+                drag=0;at=p.engine.getCurrentPosition();return true;
             }
             @Override public boolean onSingleTapConfirmed(MotionEvent e){
                 if(p.owner.current()&&isShown()&&!p.inPip)performClick();
                 return true;
             }
-            @Override public boolean onDoubleTap(MotionEvent e){if(!p.locked){p.toggle();show(true);}return true;}
-            @Override public void onLongPress(MotionEvent e){if(drag==0&&!p.locked)p.longSpeed(true);}
+            @Override public boolean onDoubleTap(MotionEvent e){removeCallbacks(hold);if(!p.locked){p.toggle();show(true);}return true;}
             @Override public boolean onScroll(MotionEvent first,MotionEvent e,float x,float y){
                 if(first==null||p.locked||p.held||!p.preparedForTouch()||!p.lib.yes("playerGestures"))return false;
                 float dx=e.getX()-first.getX(),dy=first.getY()-e.getY();
                 if(drag==0){
                     if(Math.max(Math.abs(dx),Math.abs(dy))<dp(11))return false;
+                    if(Math.abs(dx)>Math.abs(dy)&&(p.live||durationMs()<=0))return false;
                     drag=Math.abs(dx)>Math.abs(dy)?1:first.getX()<getWidth()*.5f?2:3;
+                    if(drag!=1){clearNote();levels.begin(drag==2);}
                 }
                 if(drag==1){
-                    if(p.live)return false;
-                    long limit=Math.max(0,p.duration()*1000L);
-                    float range=Math.min(180,Math.max(30,p.duration()*.35f));
-                    preview=Math.max(0,Math.min(limit,at+Math.round(dx/getWidth()*range*1000)));
+                    preview=Timeline.swipe(at,durationMs(),dx/Math.max(1,getWidth()));
                     seekHint();
-                }else if(drag==2){
-                    float brightness=bound(startLight+dy/Math.max(1,getHeight())*1.15f);
-                    WindowManager.LayoutParams lp=a.getWindow().getAttributes();
-                    if(originalBrightness< -1)originalBrightness=lp.screenBrightness;
-                    lp.screenBrightness=Math.max(.025f,brightness);a.getWindow().setAttributes(lp);
-                    notice("亮度  "+Math.round(brightness*100)+"%",900);
-                }else{
-                    p.setVolume(bound(volume+dy/Math.max(1,getHeight())*1.15f));
-                    notice("音量  "+Math.round(p.engine.getVolume()*100)+"%",900);
+                }else if(!levels.slide(dy/Math.max(1,getHeight()))){
+                    levels.setVisibility(INVISIBLE);notice("系统暂不允许调节媒体音量",900);
                 }
                 return true;
             }
         });
+        detector.setIsLongpressEnabled(false);
         refresh();
     }
     private TextView action(String text,Runnable run){
         TextView v=label(a,text,13.5f,WHITE);pad(v,11,0,11,0);click(v,run);return v;
     }
-    private static float bound(float v){return Math.max(0,Math.min(1,v));}
-    private float systemLight(){
-        return bound(android.provider.Settings.System.getInt(a.getContentResolver(),android.provider.Settings.System.SCREEN_BRIGHTNESS,128)/255f);
+    void resetBrightness(){levels.restore();}
+    private void startHold(){
+        if(drag!=0||p.locked||p.inPip||!p.owner.current()||!isShown())return;
+        p.longSpeed(true);
+        if(!p.held)return;
+        cancelledTap=true;
+        long now=android.os.SystemClock.uptimeMillis();
+        MotionEvent cancel=MotionEvent.obtain(now,now,MotionEvent.ACTION_CANCEL,downX,downY,0);
+        detector.onTouchEvent(cancel);cancel.recycle();
     }
-    void resetBrightness(){
-        if(originalBrightness< -1)return;
-        WindowManager.LayoutParams lp=a.getWindow().getAttributes();lp.screenBrightness=originalBrightness;
-        a.getWindow().setAttributes(lp);originalBrightness=-2;
+    void fastForward(boolean on){
+        if(on){clearNote();show(false);}
+        fast.setVisibility(on?VISIBLE:INVISIBLE);
+    }
+    private static final class FastArrows extends View {
+        private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path triangle=new Path();
+        FastArrows(MainActivity a){
+            super(a);paint.setColor(WHITE);paint.setStyle(Paint.Style.FILL_AND_STROKE);
+            paint.setStrokeJoin(Paint.Join.ROUND);paint.setStrokeWidth(dp(1.5f));
+            triangle.moveTo(0,-dp(5));triangle.lineTo(dp(8),0);triangle.lineTo(0,dp(5));triangle.close();
+        }
+        @Override protected void onDraw(Canvas c){
+            double cycle=(getDrawingTime()%900)/900.0;
+            c.translate(dp(1),getHeight()/2f);
+            for(int i=0;i<3;i++){
+                paint.setAlpha((int)(140+85*Math.cos(2*Math.PI*(cycle-i*.19))));
+                c.drawPath(triangle,paint);c.translate(dp(11),0);
+            }
+            postInvalidateOnAnimation();
+        }
     }
     private void seekHint(){
-        clearNote();storyboard.update(preview);p.removeCallbacks(p.dismiss);
+        if(storyboard.getVisibility()!=VISIBLE){
+            clearNote();p.removeCallbacks(p.dismiss);
+            requestDisallowInterceptTouchEvent(true);
+            show(showing);slider.invalidate();
+        }
+        long duration=durationMs();
+        if(!scrubbing&&duration>0)slider.setProgress((int)(preview*slider.getMax()/duration));
+        storyboard.update(preview,duration);
+    }
+    private void finishSeek(boolean commit){
+        drag=0;scrubbing=false;
+        requestDisallowInterceptTouchEvent(false);
+        storyboard.cancel();slider.invalidate();
+        if(commit)p.seek(preview);
+        tick(p.position());show(showing);p.showForMoment();
     }
     boolean seeking(){return scrubbing||drag==1;}
     void resetTouch(){
-        drag=0;scrubbing=false;storyboard.reset();clearNote();
+        removeCallbacks(hold);levels.setVisibility(INVISIBLE);fastForward(false);
+        if(seeking()){
+            drag=0;scrubbing=false;requestDisallowInterceptTouchEvent(false);
+            slider.invalidate();show(showing);
+        }
+        drag=0;storyboard.reset();clearNote();
     }
     // A single tap is confirmed by GestureDetector and calls performClick after the double-tap timeout.
     @android.annotation.SuppressLint("ClickableViewAccessibility")
     @Override public boolean onTouchEvent(MotionEvent e){
-        detector.onTouchEvent(e);
-        if(e.getActionMasked()==MotionEvent.ACTION_UP||e.getActionMasked()==MotionEvent.ACTION_CANCEL){
+        int action=e.getActionMasked();
+        if(action==MotionEvent.ACTION_DOWN){
+            cancelledTap=false;downX=e.getX();downY=e.getY();
+            postDelayed(hold,300);
+        }else if(action!=MotionEvent.ACTION_MOVE||Math.abs(e.getX()-downX)>slop||Math.abs(e.getY()-downY)>slop){
+            removeCallbacks(hold);
+        }
+        if(!cancelledTap)detector.onTouchEvent(e);
+        if(action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL){
             if(p.held)p.longSpeed(false);
-            if(drag==1){
-                storyboard.cancel();
-                if(e.getActionMasked()==MotionEvent.ACTION_UP&&!p.live)p.seek(preview);
-                p.showForMoment();
-            }
+            levels.setVisibility(INVISIBLE);
+            if(drag==1)finishSeek(action==MotionEvent.ACTION_UP);
             drag=0;
         }
         return true;
@@ -205,16 +265,23 @@ final class PlayerChrome extends FrameLayout {
     }
     void notice(String msg,int delay){toast.setText(msg);toast.setVisibility(VISIBLE);removeCallbacks(clear);postDelayed(clear,delay);}
     void show(boolean on){
-        if(scrubbing&&!on)return;
+        // A swipe temporarily reveals the transport, without changing the user's controls state.
+        boolean seek=seeking();
+        if(seek)on=showing;
         boolean changed=showing!=on;showing=on;
-        boolean bars=showing&&!p.locked;
+        boolean bars=(showing&&!p.locked)||seek;
         setContentDescription(bars?"隐藏播放控件":p.locked?"显示解锁按钮":"显示播放控件");
-        int margin=p.full?Math.max(dp(13),safeB):0;
-        int controls=(twoRows?88:44)+(chapterLink.getVisibility()==VISIBLE?26:0);
+        int margin=lower.getPaddingBottom();
+        int controls=(twoRows?88:44)+(chapterLink.getVisibility()!=GONE?26:0);
         p.captions.controls(p.full,bars,margin,bars?dp(controls):0,p.full?safeL:0,p.full?safeR:0);
-        setPanel(top,bars,changed,-1);setPanel(lower,bars,changed,1);
-        lock.setVisibility(showing&&p.full?VISIBLE:GONE);
-        trace.setVisibility(!on&&!p.live&&p.lib.yes("bottomProgress")?VISIBLE:GONE);
+        setPanel(top,bars&&!seek,changed,-1);setPanel(lower,bars,changed,1);
+        seekShade.setVisibility(seek&&p.full?VISIBLE:GONE);
+        buttons.setVisibility(seek&&slider.getParent()==progressRow?INVISIBLE:VISIBLE);
+        if(twoRows)shortcuts.setVisibility(seek?INVISIBLE:VISIBLE);
+        if(!p.live)clock.setVisibility(seek&&p.full?INVISIBLE:VISIBLE);
+        if(chapterLink.getVisibility()!=GONE)chapterLink.setVisibility(seek?INVISIBLE:VISIBLE);
+        lock.setVisibility(!seek&&showing&&p.full?VISIBLE:GONE);
+        trace.setVisibility(!seek&&!on&&!p.live&&p.lib.yes("bottomProgress")?VISIBLE:GONE);
     }
     private void setPanel(View v,boolean on,boolean animate,int side){
         v.animate().cancel();
@@ -317,7 +384,7 @@ final class PlayerChrome extends FrameLayout {
         dm.setLayoutParams(stacked?weight(0,M):lin(dp(41),M));
     }
     private void safeControls(boolean wide){
-        int extra=p.full?Math.max(dp(13),safeB):0,upper=p.full?safeT:0;
+        int extra=p.full?Math.max(dp(wide?2:13),safeB):0,upper=p.full?safeT:0;
         int left=p.full?safeL:0,right=p.full?safeR:0;
         ViewGroup.LayoutParams bottomParams=lower.getLayoutParams(),topParams=top.getLayoutParams();
         boolean fullWide=p.full&&wide;
@@ -338,8 +405,15 @@ final class PlayerChrome extends FrameLayout {
         if(topParams.height!=dp(55)+upper){
             topParams.height=dp(55)+upper;top.setLayoutParams(topParams);
         }
-        int inset=wide?dp(16):dp(2);
-        buttons.setPadding(inset+left,0,inset+right,0);
+        buttons.setPadding((wide?0:dp(2))+left,0,(wide?dp(16):dp(2))+right,0);
+        toggle.setLayoutParams(lin(dp(fullWide?44:42),M));
+        next.setLayoutParams(lin(dp(fullWide?48:41),M));
+        if(!twoRows)dm.setLayoutParams(lin(dp(fullWide?48:41),M));
+        dmSettings.setLayoutParams(twoRows?weight(0,M):lin(dp(fullWide?48:41),M));
+        LinearLayout.LayoutParams input=weight(0,dp(30));
+        input.leftMargin=fullWide?dp(10):0;
+        composer.setLayoutParams(input);
+        for(TextView action:new TextView[]{episodes,speed,quality})action.setMinWidth(fullWide?dp(58):0);
         if(shortcuts.getParent()==buttons)shortcuts.setLayoutParams(fullWide?weight(0,M):lin(W,M));
         if(splitProgress){
             if(slider.getParent()!=progressRow){
@@ -348,7 +422,7 @@ final class PlayerChrome extends FrameLayout {
                 clock.setGravity(LEFT|CENTER_VERTICAL);progressRow.addView(clock,lin(W,dp(26)));
                 progressRow.addView(slider,lin(M,dp(27)));
             }
-            progressRow.setPadding(dp(10)+left,0,dp(16)+right,dp(5));
+            progressRow.setPadding(Math.max(0,left-dp(5)),0,dp(12)+right,0);
             if(progressRow.getParent()!=lower)lower.addView(progressRow,0,lin(M,dp(58)));
             progressRow.setVisibility(VISIBLE);
         }else{
@@ -410,7 +484,6 @@ final class PlayerChrome extends FrameLayout {
         speed.setContentDescription("播放倍速 "+p.rate+" 倍");
         dm.setVisibility(p.canDanmaku()?VISIBLE:GONE);
         dmSettings.setVisibility(p.full&&p.canDanmaku()?VISIBLE:GONE);
-        dmSettings.setLayoutParams(twoRows?weight(0,M):lin(dp(41),M));
         composer.setVisibility(p.full&&!p.local?VISIBLE:GONE);
         dm.style(p.comments?"dmOn":"dmOff",p.comments?WHITE:0xb3ffffff);
         dm.setSelected(p.comments);

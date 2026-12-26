@@ -99,9 +99,11 @@ final class Emotes {
                 Photos.fetch(app,src,bm->{
                     TextView target=weak.get();
                     if(target==null||bm==null||!original.contentEquals(target.getText()))return;
-                    SpannableString rich=new SpannableString(target.getText());
+                    // A late emoji must not reset an active selection or its handles.
+                    CharSequence current=target.getText();
+                    Spannable rich=current instanceof Spannable s?s:new SpannableString(current);
                     for(int[] range:ranges.get(token))rich.setSpan(new Sticker(bm),range[0],range[1],Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                    target.setText(rich,TextView.BufferType.SPANNABLE);
+                    if(rich!=current)target.setText(rich,TextView.BufferType.SPANNABLE);
                 });
             };
             if(lookup(local,token)!=null)load.run();else catalogue(load);

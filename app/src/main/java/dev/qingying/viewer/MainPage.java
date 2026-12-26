@@ -64,6 +64,9 @@ final class MainPage extends Page {
             labels[i].setTextColor(selected?PINK:sub);bottom.getChildAt(i).setSelected(selected);
         }
         if(tap&&old!=target){
+            View page=area.getChildAt(area.getChildCount()-1);
+            page.animate().cancel();page.setAlpha(.65f);
+            page.animate().alpha(1).setDuration(140).setInterpolator(new DecelerateInterpolator()).start();
             Glyph icon=icons[target];icon.setTranslationY(ux(5));icon.setAlpha(.68f);
             icon.animate().translationY(0).alpha(1).setDuration(220).setInterpolator(new AccelerateDecelerateInterpolator()).start();
         }
@@ -81,8 +84,24 @@ final class MainPage extends Page {
         super.close();
     }
     @Override void onForeground(){
-        if(index!=0)choose(index,false);
+        if(index==2&&area.getChildCount()>1){
+            int y=area.getChildAt(1).getScrollY();
+            choose(index,false);
+            View mine=area.getChildAt(1);
+            if(y>0)mine.addOnLayoutChangeListener(new OnLayoutChangeListener(){
+                public void onLayoutChange(View v,int l,int t,int r,int b,int ol,int ot,int or,int ob){
+                    v.removeOnLayoutChangeListener(this);v.scrollTo(0,y);
+                }
+            });
+        }else if(index!=0)choose(index,false);
         home.applyPreferences();home.updateUser();
+    }
+    @Override void onBackground(){
+        // A pending refresh of cached recommendations must not replace the grid under the opened card.
+        HomePanel.Lane lane=home.pages[HomePanel.RECOMMEND];
+        if(index==0&&home.deck.active==HomePanel.RECOMMEND&&lane.loading&&lane.spinner!=null&&!lane.records.isEmpty()){
+            lane.cancel();lane.draw();
+        }
     }
     @Override void accountChanged(){home.updateUser();home.changeSession();if(!followUid.equals(a.account.mid)){if(following!=null)following.close();following=null;followUid="";}if(index>0)choose(index,false);}
     @Override boolean back(){
@@ -249,7 +268,10 @@ final class HomePanel extends FrameLayout{
         top.setTranslationY(-offset);bar.setTranslationY(-offset);
     }
     void showSearch(){offset(0);}
-    void reload(){showSearch();Lane p=pages[deck.active];p.scroll.scrollTo(0,0);p.load(true);}
+    void reload(){
+        showSearch();Lane p=pages[deck.active];p.scroll.scrollTo(0,0);
+        if(!p.loading||p.spinner==null)p.load(true);
+    }
     final class Lane{
         final int index;
         final PullScroll scroll;
@@ -297,6 +319,7 @@ final class HomePanel extends FrameLayout{
             scroll.setBackgroundColor(i==RECOMMEND||i==LIVE?back:paper);
             content=col(a);items=col(a);tail=col(a);rows=new FeedRows(a,scroll,this::draw);
             content.addView(space(a),lin(M,ux(105)));scroll.setup(content,1,()->{if(index==deck.active)reload();});
+            scroll.indicator=this::pull;
             liveHeader=i==LIVE?new LiveHeader(owner):null;
             if(i==HOT){
                 LinearLayout menu=row(a);pad(menu,12,0,12,0);
@@ -322,7 +345,7 @@ final class HomePanel extends FrameLayout{
         void load(boolean refresh){
             if(shows!=null){shows.load(refresh);return;}
             if(owner.ended||(!refresh&&(loading||finished)))return;
-            if(refresh){cancel();finished=false;}
+            if(refresh){if(loading)cancel();finished=false;}
             int pg=refresh?1:page+1;
             if(index==RECOMMEND)pg=refresh?source.first(a.lib.p.getInt(source.cursor(ownerId),0)):FeedSource.next(page);
             loading=true;info="";tail.removeAllViews();tail.addView(busy(a),lin(M,dp(70)));
@@ -381,11 +404,36 @@ final class HomePanel extends FrameLayout{
             return stamp!=generation||!account.equals(ownerId)||(index==RECOMMEND&&requested!=source);
         }
         View spinner;
-        void showSpinner(){
-            spinner=busy(a);spinner.setBackground(round(surface,24));spinner.setElevation(dp(3));spinner.setTranslationY(ux(193));
-            if(index==deck.active)HomePanel.this.addView(spinner,pos(dp(35),dp(35),TOP|CENTER_HORIZONTAL,0,0));
+        private void attachSpinner(){
+            if(spinner!=null)return;
+            spinner=busy(a);spinner.setBackground(round(surface,22));spinner.setElevation(dp(3));
+            spinner.setContentDescription("正在刷新");
+            HomePanel.this.addView(spinner,pos(dp(40),dp(40),TOP|CENTER_HORIZONTAL,0,ux(172)));
         }
-        void hideSpinner(){if(spinner!=null)HomePanel.this.removeView(spinner);spinner=null;}
+        void pull(float fraction){
+            if(index!=deck.active||loading)return;
+            if(fraction<=0){hideSpinner();return;}
+            attachSpinner();
+            float progress=Math.min(1,fraction);
+            spinner.setAlpha(progress);spinner.setScaleX(progress);spinner.setScaleY(progress);
+            spinner.setTranslationY(dp(24)*Math.min(1.5f,fraction));
+        }
+        void showSpinner(){
+            if(index!=deck.active)return;
+            if(spinner==null){
+                attachSpinner();spinner.setScaleX(.2f);spinner.setScaleY(.2f);spinner.setAlpha(0);
+            }
+            spinner.animate().scaleX(1).scaleY(1).alpha(1).translationY(dp(24))
+                .setInterpolator(new DecelerateInterpolator()).setDuration(165).start();
+        }
+        void hideSpinner(){
+            if(spinner==null)return;
+            View old=spinner;spinner=null;
+            old.animate().cancel();
+            if(index!=deck.active||!isShown())HomePanel.this.removeView(old);
+            else old.animate().scaleX(.1f).scaleY(.1f).alpha(0).setDuration(125)
+                .withEndAction(()->HomePanel.this.removeView(old)).start();
+        }
         void skeleton(){
             items.removeAllViews();for(int i=0;i<3;i++){
                 LinearLayout line=row(a);

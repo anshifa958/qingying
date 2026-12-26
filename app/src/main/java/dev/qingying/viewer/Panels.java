@@ -43,6 +43,16 @@ final class Panels {
     static void show(Dialog d,View v,int width,int height){
         d.setContentView(v);d.show();d.getWindow().setLayout(width,height);
     }
+    static Dialog discussion(MainActivity a){
+        if(android.os.Build.VERSION.SDK_INT<30)return dialog(a,true);
+        Dialog d=new Dialog(a,R.style.DiscussionOverlay);
+        d.setCanceledOnTouchOutside(true);
+        Window window=d.getWindow();
+        window.setGravity(BOTTOM);window.setDimAmount(.5f);
+        window.setDecorFitsSystemWindows(false);
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING);
+        return d;
+    }
     static LinearLayout sheet(MainActivity a){
         LinearLayout body=col(a);body.setBackground(round(pale,13));
         View handle=space(a);handle.setBackground(round(dark?sub:0xffc9ccd0,3));

@@ -189,17 +189,11 @@ final class LiveRoomPanel extends LinearLayout implements LiveChat.Listener {
         }
         if(room<=0){toast(a,"正在获取直播间信息");return;}
         final Session actor=Session.active;final long target=room;
-        Dialog dialog=Panels.dialog(a,true);composer=dialog;
-        dialog.setOnDismissListener(x->{if(composer==dialog)composer=null;});
-        LinearLayout body=Panels.sheet(a);pad(body,14,0,14,16);
-        LinearLayout bar=row(a);bar.addView(strong(text(a,"发送直播弹幕",16,ink)),weight(0,M));
-        TextView send=pill(a,"发送",true,()->{});bar.addView(send,lin(W,dp(34)));
-        body.addView(bar,lin(M,dp(50)));
-        EditText input=new EditText(a);input.setSingleLine(true);input.setTextSize(15);
-        input.setTextColor(ink);input.setHintTextColor(sub);input.setHint("发个弹幕聊聊吧");
-        input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(100)});
-        input.setBackground(round(surface,9));pad(input,12,11,12,11);body.addView(input,lin(M,W));
-        input.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEND);
+        Dialog dialog=Panels.discussion(a);composer=dialog;
+        dialog.setOnDismissListener(x->{if(composer==dialog){composer=null;page.composing(false);}});
+        ComposerInput input=new ComposerInput(a,dialog,true);input.setHint("发个弹幕聊聊吧");
+        TextView send=pill(a,"发送",true,()->{});
+        LinearLayout body=input.danmakuBar(a,null,send);
         send.setEnabled(false);send.setAlpha(.45f);
         input.addTextChangedListener(new TextWatcher(){
             public void beforeTextChanged(CharSequence value,int start,int count,int after){}
@@ -211,7 +205,7 @@ final class LiveRoomPanel extends LinearLayout implements LiveChat.Listener {
         });
         click(send,()->{
             String message=input.getText().toString().trim();
-            if(!active||!page.current()||!dialog.isShowing()||message.isEmpty()||sending!=null)return;
+            if(!active||!page.current()||input.closing()||!dialog.isShowing()||message.isEmpty()||sending!=null)return;
             if(actor==null||actor!=Session.active||target!=room){dialog.dismiss();toast(a,"账号或直播间已变更");return;}
             send.setEnabled(false);input.setEnabled(false);send.setText("发送中");
             int attempt=++sendGeneration;
@@ -223,13 +217,6 @@ final class LiveRoomPanel extends LinearLayout implements LiveChat.Listener {
                 sending=null;input.setEnabled(true);send.setEnabled(true);send.setText("发送");toast(a,why);
             });
         });
-        input.setOnEditorActionListener((v,action,event)->{
-            if(action!=android.view.inputmethod.EditorInfo.IME_ACTION_SEND)return false;
-            if(send.isEnabled())send.performClick();return true;
-        });
-        dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE
-            |WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
-        Panels.show(dialog,body,Math.min(dp(520),a.getResources().getDisplayMetrics().widthPixels),W);
-        input.requestFocus();
+        page.composing(true);input.open(body);
     }
 }

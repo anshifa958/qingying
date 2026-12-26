@@ -42,7 +42,7 @@ final class HomeShows {
     }
     void load(boolean refresh){
         if(home.owner.ended||(!refresh&&(lane.loading||lane.finished||next.isEmpty())))return;
-        if(refresh)lane.cancel();
+        if(refresh&&lane.loading)lane.cancel();
         int marker=++lane.generation;
         String account=home.ownerId,cursor=refresh?"":next;
         lane.loading=true;lane.info="";lane.failedRefresh=false;

@@ -1,6 +1,5 @@
 package dev.qingying.viewer;
 
-import android.app.Dialog;
 import android.widget.*;
 import org.json.*;
 import java.util.*;
@@ -9,7 +8,7 @@ import static dev.qingying.viewer.Ui.*;
 /** Shared gallery layout for posts and video comments. Full-resolution images are fetched on demand. */
 final class PhotoGrid {
     private PhotoGrid(){}
-    static void attach(Page owner,LinearLayout card,JSONArray pics,Dialog sheet,boolean compact){
+    static void attach(Page owner,LinearLayout card,JSONArray pics,Runnable closeThread,boolean compact){
         if(pics==null)return;
         MainActivity a=owner.a;
         float aspect=1.45f;
@@ -37,7 +36,7 @@ final class PhotoGrid {
                 tile.setContentDescription("查看图片 "+(index+1)+" / "+total);
                 click(tile,()->{
                     if(!owner.current())return;
-                    if(sheet!=null)sheet.dismiss();
+                    if(closeThread!=null)closeThread.run();
                     a.push(new PicturesPage(a,sources,index));
                 });
                 row.addView(tile,weight(0,W));

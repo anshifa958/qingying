@@ -21,7 +21,7 @@ final class Ui {
     static final int M = MATCH_PARENT, W = WRAP_CONTENT;
     static int PINK=0xffff6699,palette,headerTone,headerText,accentFill,accentText;
     static final int BLUE = 0xff23a4e7, WHITE = Color.WHITE, CLEAR = Color.TRANSPARENT;
-    static int paper, back, surface, ink, sub, muted, edge, pale, faint, chip, link, pinkTint;
+    static int paper, back, surface, ink, sub, muted, edge, pale, faint, chip, link, commentLink, pinkTint;
     static float scale,unit;
     static boolean compact;
     static boolean dark;
@@ -43,6 +43,7 @@ final class Ui {
         sub=dark ? 0xffadb0ba : 0xff61666d;
         muted=dark ? 0xff9599a5 : 0xff9499a0;
         link=dark ? 0xffd5d8dd : 0xff484c53;
+        commentLink=dark ? 0xff82b1d9 : 0xff00699d;
         edge=dark ? 0xff34363e : 0xffe3e5e7;
         pale=dark ? 0xff2f3037 : 0xfff6f7f8;
         faint=dark ? 0xff373a44 : 0xffe8eaed;

@@ -8,6 +8,16 @@ public final class TimelineTest {
         if(!ok)throw new AssertionError("Timeline case "+(checks+1));checks++;
     }
     public static void main(String[] args){
+        verify(Math.abs(Timeline.swipe(0,217000,.5f)-34530)<200);
+        verify(Math.abs(Timeline.swipe(0,417000,.5f)-38950)<200);
+        verify(Math.abs(Timeline.swipe(0,1048000,.5f)-48624)<200);
+        verify(Timeline.swipe(210000,417000,-.5f)==210000-Timeline.swipe(0,417000,.5f));
+        verify(Timeline.swipe(0,15000,.5f)==7500);
+        verify(Timeline.swipe(3000,417000,-1)==0);
+        verify(Timeline.swipe(400000,417000,1)==417000);
+        verify(Timeline.swipe(0,14400000,1)==180000);
+        verify(Timeline.swipe(7500,8000,0)==7500);
+        verify(Timeline.swipe(0,0,1)==0);
         String text="片头00:00 第三段 1:06 结尾 01：09：07 然后 80:45";
         List<Timeline.Link> hits=Timeline.links(text,5400);
         verify(hits.size()==4);

@@ -13,12 +13,14 @@ final class VideoPage extends Page{
     final long openedAt=android.os.SystemClock.elapsedRealtime();
     Clip clip;VideoQueue queue;
     final NativePlayer player;
-    final LinearLayout layout,info,strip;
+    final LinearLayout info,strip;
+    final FrameLayout belowPlayer;
+    private final View stripDivider;
     final SwipeDeck content;
     final CommentsView comments;
     final ScrollView overview;
     final TextView introTab,commentTab;
-    Glyph dm;
+    private final DanmakuInput danmakuInput;
     LiveRoomPanel livePanel;
     private boolean hostLoading,openWhenReady;
     private final Interactions.FollowControl followControl=new Interactions.FollowControl();
@@ -54,8 +56,11 @@ final class VideoPage extends Page{
     VideoPage(MainActivity a,Clip input){this(a,input,null);}
     VideoPage(MainActivity a,Clip input,VideoQueue queue){
         super(a);this.queue=queue;
-        clip=playbackCopy(input);plain=clip.kind.equals("live")||clip.kind.equals("local");layout=col(a);addView(layout,box(M,M));
-        player=new NativePlayer(this);if(queue!=null&&(!queue.series()||queue.sequence.continuing))player.auto=true;layout.addView(player,lin(M,Math.round(a.getResources().getDisplayMetrics().widthPixels*9/16f)));
+        clip=playbackCopy(input);plain=clip.kind.equals("live")||clip.kind.equals("local");
+        LinearLayout column=col(a);addView(column,box(M,M));
+        player=new NativePlayer(this);column.addView(player,lin(M,Math.round(a.getResources().getDisplayMetrics().widthPixels*9/16f)));
+        belowPlayer=new FrameLayout(a);column.addView(belowPlayer,weight(M,0));
+        LinearLayout layout=col(a);belowPlayer.addView(layout,box(M,M));
         strip=row(a);strip.setBackgroundColor(paper);
         FrameLayout zone=new FrameLayout(a);
         boolean live="live".equals(clip.kind);
@@ -67,16 +72,10 @@ final class VideoPage extends Page{
         }
         line=space(a);line.setBackground(round(PINK,1));
         zone.addView(line,pos(ux(48),ux(4),BOTTOM|LEFT,ux(70),0));strip.addView(zone,weight(0,M));
-        LinearLayout send=row(a);send.setBackground(outline(pale,20,edge,.6f));cut(send,20);
-        TextView hint=label(a,"点我发弹幕",12.5f,muted);click(hint,()->{
-            if(livePanel!=null)livePanel.compose();else Interactions.danmaku(this);
-        });send.addView(hint,weight(0,M));
-        dm=button(a,player.comments?"dmOn":"dmOff",player.comments?sub:muted,21,"切换弹幕",player::toggleDanmaku);
-        dm.setBackgroundColor(surface);dm.setSelected(player.comments);
-        dm.setOnLongClickListener(v->{player.barrage.settings(player);return true;});
-        send.addView(dm,lin(ux(76),M));
-        strip.addView(send,marg(ux(251),ux(55),0,0,ux(23),0));
-        layout.addView(strip,lin(M,clip.offlineVideo()?dp(44):ux(70)));divider(layout,0);
+        danmakuInput=new DanmakuInput(a);
+        strip.addView(danmakuInput,marg(ux(251),dp(30),0,0,dp(12),0));
+        layout.addView(strip,lin(M,clip.offlineVideo()?dp(44):dp(38)));
+        stripDivider=space(a);stripDivider.setBackgroundColor(edge);layout.addView(stripDivider,lin(M,1));
         content=new SwipeDeck(a,0);layout.addView(content,weight(M,0));
         info=col(a);related=col(a);
         overview=scroll(a);comments=plain?null:new CommentsView(this);
@@ -99,6 +98,8 @@ final class VideoPage extends Page{
         overview.addView(info);content.addView(overview,box(M,M));
         if(plain){strip.setVisibility(GONE);localPage();return;}
         content.addView(comments,box(M,M));
+        // Keep the space reserved. Reveal the tabs and the first set of details together.
+        strip.setVisibility(INVISIBLE);stripDivider.setVisibility(INVISIBLE);content.setVisibility(INVISIBLE);
         content.cb=new SwipeDeck.Listener(){
             public void moving(float pos){
                 line.setPivotX(0);line.setTranslationX(ux(140)*pos);line.setScaleX(1f+.75f*pos);
@@ -109,6 +110,59 @@ final class VideoPage extends Page{
             }
         };
         details();
+    }
+    void updateDanmaku(){danmakuInput.update(player.comments);}
+    void composing(boolean editing){
+        danmakuInput.hint.setText(editing?"弹幕输入中":"点我发弹幕");
+        if(editing&&player.full)player.chrome.show(false);
+    }
+
+    // Slide the hint behind the fixed switch without remeasuring the page on each frame.
+    private final class DanmakuInput extends FrameLayout {
+        private final TextView hint;
+        private final Glyph toggle;
+        private final android.graphics.drawable.Drawable border=outline(CLEAR,15,edge,.6f);
+        private final int travel=ux(251)-ux(76);
+        DanmakuInput(Context context){
+            super(context);setBackgroundColor(pale);
+            hint=label(context,"点我发弹幕",13,muted);pad(hint,0,0,4,0);
+            click(hint,()->{if(livePanel!=null)livePanel.compose();else Interactions.danmaku(VideoPage.this);});
+            addView(hint,box(travel,M));
+            toggle=button(context,"dmOn",sub,22,"切换弹幕",player::toggleDanmaku);
+            toggle.setOnLongClickListener(v->{player.barrage.settings(player);return true;});
+            addView(toggle,pos(ux(76),M,RIGHT,0,0));
+            setOutlineProvider(new ViewOutlineProvider(){
+                public void getOutline(View v,Outline out){
+                    out.setRoundRect(Math.round(hint.getTranslationX()),0,getWidth(),getHeight(),getHeight()/2f);
+                }
+            });
+            setClipToOutline(true);
+            update(player.comments);
+        }
+        @Override protected void dispatchDraw(Canvas c){
+            super.dispatchDraw(c);
+            border.setBounds(Math.round(hint.getTranslationX()),0,getWidth(),getHeight());
+            border.draw(c);
+        }
+        void update(boolean on){
+            // Live chat stays available even when its on-screen overlay is hidden.
+            boolean expanded=on||"live".equals(clip.kind);
+            toggle.style(on?"dmOn":"dmOff",sub);toggle.setSelected(on);
+            toggle.setContentDescription(on?"关闭弹幕":"开启弹幕");
+            toggle.setBackgroundColor(expanded?surface:pale);
+            hint.setClickable(expanded);
+            hint.animate().cancel();
+            int target=expanded?0:travel;
+            if(!isShown()||!isLaidOut()){
+                hint.setTranslationX(target);hint.setVisibility(expanded?VISIBLE:INVISIBLE);
+                invalidateOutline();invalidate();return;
+            }
+            hint.setVisibility(VISIBLE);
+            hint.animate().translationX(target).setDuration(200)
+                .setInterpolator(new android.view.animation.DecelerateInterpolator())
+                .setUpdateListener(animation->{invalidateOutline();invalidate();})
+                .withEndAction(()->hint.setVisibility(expanded?VISIBLE:INVISIBLE)).start();
+        }
     }
     private void localPage(){
         info.setBackgroundColor(paper);
@@ -164,9 +218,15 @@ final class VideoPage extends Page{
         return true;
     }
     void details(){details(false);}
+    private void revealDetails(){
+        if(content.getVisibility()!=INVISIBLE||player.full||player.inPip)return;
+        for(View v:new View[]{strip,stripDivider,content}){
+            v.setVisibility(VISIBLE);v.setAlpha(0);v.animate().alpha(1).setDuration(105).start();
+        }
+    }
     private void details(boolean switching){
         if(changingEpisode){player.alert.setVisibility(GONE);player.busy.setVisibility(VISIBLE);}
-        if(!switching){info.removeAllViews();info.addView(busy(a),lin(M,dp(155)));}
+        if(!switching&&content.getVisibility()!=INVISIBLE){info.removeAllViews();info.addView(busy(a),lin(M,dp(155)));}
         if(detailJob!=null)detailJob.cancel(true);
         if(recommendJob!=null)recommendJob.cancel(true);
         detailed=false;
@@ -180,19 +240,24 @@ final class VideoPage extends Page{
         detailJob=request(()->Bili.detail(bv),fresh->{
             if(ended||token!=detailGeneration)return;
             // A redirect still needs the episode catalogue. History cannot choose its destination.
-            if(fresh.episodeId>0){loadEpisode(fresh.episodeId,token);return;}
+            if(fresh.episodeId>0){
+                if(recommendJob!=null)recommendJob.cancel(true);
+                related.removeAllViews();loadEpisode(fresh.episodeId,token);return;
+            }
             boolean choosePart=PlaybackStart.historySelectsPart(lib.yes("resume"),clip.explicitPage,
                 requested,fresh.episodes.size());
             if(choosePart)a.history.afterRecent(()->showVideo(fresh,requested,token,true,switching));
             else showVideo(fresh,requested,token,false,switching);
         },why->{
             if(token!=detailGeneration)return;
+            if(recommendJob!=null)recommendJob.cancel(true);
             if(clip.title.equals(clip.bv))clip.title="视频 "+bv;
             player.open();drawInfo();
             if(activeTab==1)comments.start();
             related.removeAllViews();related.addView(state(a,why,"重新加载详情",this::details),lin(M,dp(188)));
         });
         if(clip.cid>0)player.startSourceLookup(clip);
+        if(!switching)recommend();
     }
     private void showVideo(Clip fresh,int requested,int token,boolean choosePart,boolean switching){
         if(ended||token!=detailGeneration)return;
@@ -209,7 +274,7 @@ final class VideoPage extends Page{
         // Enqueue the play URL before creator, follow, stats, recommendations and other page requests.
         if(choosePart){restore(fresh,saved);player.open();}else openKnownClip();
         commentCount(fresh.aid,fresh.replies);
-        drawInfo();recommend();if(activeTab==1)comments.start();
+        drawInfo();if(switching)recommend();if(activeTab==1)comments.start();
         if(!switching&&current()&&lib.yes("autoFull"))player.fullscreen(true);
     }
     private static void restore(Clip target,Clip saved){
@@ -249,6 +314,7 @@ final class VideoPage extends Page{
                 click(player.alert,this::details);player.alert.setVisibility(VISIBLE);
             }
             info.removeAllViews();info.addView(state(a,why,"重新加载",this::details),lin(M,dp(170)));
+            revealDetails();
         });
         if(clip.episodeId==episode){
             Clip hint=clip;
@@ -286,8 +352,9 @@ final class VideoPage extends Page{
     }
     void layoutPlayer(boolean full){
         if(chapterPanel!=null)chapterPanel.close();
+        belowPlayer.setVisibility(full?GONE:VISIBLE);
         strip.setVisibility(full||plain&&livePanel==null&&!clip.offlineVideo()?GONE:VISIBLE);content.setVisibility(full?GONE:VISIBLE);
-        layout.getChildAt(2).setVisibility(full||clip.offlineVideo()?GONE:VISIBLE);
+        stripDivider.setVisibility(full||clip.offlineVideo()?GONE:VISIBLE);
         player.setLayoutParams(lin(M,full?M:videoHeight(getWidth(),getHeight())));
     }
     int videoHeight(int w,int h){return Math.max(dp(154),Math.round(Math.min(w*9/16f,h*.56f)));}
@@ -299,12 +366,12 @@ final class VideoPage extends Page{
         followControl.bind(this,clip,button);
     }
     @Override void relationChanged(long mid,int action){followControl.relationChanged(this,mid,action);}
-    void timeLinks(TextView v,Dialog sheet,Runnable reply){
+    void timeLinks(TextView v,Runnable closeThread,Runnable reply){
         TimeLinks.bind(v,clip.duration,seconds->{
             if(ended||!current())return;
             if(!player.preparedForTouch()){toast(a,"视频还在加载中");return;}
             if(seconds>=player.duration()){toast(a,"该时间点超出当前分集");return;}
-            if(sheet!=null)sheet.dismiss();
+            if(closeThread!=null)closeThread.run();
             if(player.seek(seconds*1000L)){
                 player.chrome.show(true);player.note("已跳转至 "+time(seconds));
             }
@@ -333,6 +400,7 @@ final class VideoPage extends Page{
         }else if(clip.episodeId>0&&bylineDetail!=null)bylineDetail.setText(episodeLabel());
         shown=clip;shownQueue=queue;
         summary.bind();drawPartStrip();drawTopic();
+        revealDetails();
     }
     private String episodeLabel(){return clip.zone.isEmpty()?"剧集详情":"剧集详情 · "+clip.zone;}
     private void drawByline(){
@@ -632,13 +700,16 @@ final class VideoPage extends Page{
         Panels.options(a,"选集  "+clip.page+"/"+parts.length,parts,clip.page-1,this::part);
     }
     void recommend(){
-        Clip item=clip;
-        if(related.getChildCount()==0)related.addView(busy(a),lin(M,dp(77)));
-        recommendJob=request(()->Bili.related(item.bv),items->{
-            if(clip!=item)return;
+        String bv=clip.bv;int token=detailGeneration;
+        if(related.getChildCount()==0){
+            View progress=busy(a);progress.setVisibility(INVISIBLE);related.addView(progress,lin(M,dp(77)));
+            progress.postDelayed(()->progress.setVisibility(VISIBLE),450);
+        }
+        recommendJob=request(()->Bili.related(bv),items->{
+            if(token!=detailGeneration||!bv.equals(clip.bv)||clip.episodeId>0)return;
             related.removeAllViews();Cards.batch(a,related,items,Cards.RELATED,"",0);
         },s->{
-            if(clip!=item)return;
+            if(token!=detailGeneration||!bv.equals(clip.bv)||clip.episodeId>0)return;
             related.removeAllViews();TextView t=label(a,"相关视频暂时无法加载，点击重试",13,muted);
             click(t,this::recommend);related.addView(t,lin(M,dp(57)));
         });
@@ -679,7 +750,7 @@ final class VideoPage extends Page{
         if(chapterPanel!=null){chapterPanel.close();return true;}
         if(player.locked){player.locked=false;player.chrome.refresh();player.chrome.show(true);return true;}
         if(player.full){player.fullscreen(false);return true;}
-        return false;
+        return comments!=null&&comments.closeThread();
     }
     void visitBroadcast(Clip room){
         if(!current()||room.mid!=clip.mid)return;
@@ -696,5 +767,6 @@ final class VideoPage extends Page{
         if(livePanel!=null)livePanel.resume();
     }
     @Override void onBackground(){openWhenReady=false;if(livePanel!=null)livePanel.pause();player.suspend();}
-    @Override void close(){dismissPanels();if(livePanel!=null)livePanel.close();super.close();player.release();}
+    void closeForSlide(){dismissPanels();if(livePanel!=null)livePanel.close();super.close();player.retire();}
+    @Override void close(){closeForSlide();player.release();}
 }

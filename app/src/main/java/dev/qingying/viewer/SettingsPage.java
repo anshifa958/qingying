@@ -186,7 +186,7 @@ final class SettingsPage extends Page{
                 choice("动画影视片头",EpisodeSkips.OPEN,EpisodeSkips.MODES);
                 choice("动画影视片尾",EpisodeSkips.END,EpisodeSkips.MODES);
                 note("只跳过平台标注的片头、片尾，保留片尾后的剧情。未标注的分集正常播放。");
-                toggle("播放器手势","左右调进度，左侧亮度，右侧音量","playerGestures");
+                toggle("播放器手势","左右调进度，左侧亮度，右侧系统媒体音量","playerGestures");
                 toggle("进度预览画面","拖动时显示片源提供的缩略图","seekPreview");
                 toggle("记住播放倍速","下次打开视频时继续使用","rememberSpeed");
                 float speed=lib.speed("holdSpeed");
