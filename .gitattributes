@@ -1,0 +1,10 @@
+* text=auto
+gradlew text eol=lf
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+*.sh text eol=lf
+*.yml text eol=lf
+app/src/main/res/raw/* -text
+*.jar binary
+*.mp4 binary
+*.png binary

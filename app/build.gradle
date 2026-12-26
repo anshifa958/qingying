@@ -1,0 +1,101 @@
+plugins { id 'com.android.application' }
+def passportSdk = providers.gradleProperty('qyPassportSdk').orNull
+// These settings describe this Android build. No platform credentials belong in Gradle.
+def androidId = providers.gradleProperty('qyAndroidId').getOrElse('dev.qingying.viewer')
+def humanVersion = providers.gradleProperty('qyVersionName').getOrElse('0.2.21')
+def numericVersion = providers.gradleProperty('qyVersionCode').getOrElse('25')
+def distributionChannel = providers.gradleProperty('qyChannel').getOrElse('qingying')
+def requestLocale = providers.gradleProperty('qyLocale').getOrElse('auto')
+if (!(androidId ==~ /[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+/) || androidId.size() > 180)
+    throw new GradleException('ApplicationId must be a valid Android application ID')
+if (!(humanVersion ==~ /[0-9][0-9A-Za-z._+-]{0,40}/) ||
+        !(numericVersion ==~ /[1-9][0-9]{0,9}/) || numericVersion.toLong() > 2100000000L)
+    throw new GradleException('Check VersionCode and VersionName in build.local.properties')
+if (!(distributionChannel ==~ /qingying([_-][A-Za-z0-9]{1,18})?/))
+    throw new GradleException('Channel should be qingying or qingying-<channel>')
+if (!(requestLocale ==~ /auto|[a-z]{2,3}(_[A-Z]{2})?/))
+    throw new GradleException('Locale should be auto or a locale such as zh_CN')
+// Optional offline upgrade tests get their own package and version sequence.
+def upgradeStage = providers.gradleProperty('qyUpgradeCheck').orNull
+if (upgradeStage != null && !(upgradeStage in ['seed', 'next'])) {
+    throw new GradleException("qyUpgradeCheck expects seed or next")
+}
+android {
+    namespace = 'dev.qingying.viewer'
+    compileSdk = 37
+    compileSdkMinor = 0
+    defaultConfig {
+        applicationId = androidId
+        minSdk = 26
+        targetSdk = 36
+        versionCode = numericVersion.toInteger()
+        versionName = humanVersion
+        buildConfigField 'String', 'QY_CHANNEL', '"' + distributionChannel + '"'
+        buildConfigField 'String', 'QY_LOCALE', '"' + requestLocale + '"'
+        buildConfigField 'boolean', 'REQUIRE_PASSPORT_SIGNER', 'false'
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    buildFeatures { buildConfig = true }
+    buildTypes {
+        lab {
+            initWith debug
+            applicationIdSuffix = upgradeStage == null ? '.lab' : '.upgradecheck'
+            versionNameSuffix = upgradeStage == null ? '-lab' : '-lab-' + upgradeStage
+            signingConfig = signingConfigs.debug
+            matchingFallbacks = ['debug']
+        }
+        release {
+            buildConfigField 'boolean', 'REQUIRE_PASSPORT_SIGNER', (passportSdk != null).toString()
+            minifyEnabled = true
+            shrinkResources = true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+}
+androidComponents {
+    onVariants(selector().withBuildType("lab")) { variant ->
+        if (upgradeStage == "next") {
+            variant.outputs.each { output -> output.versionCode.set(android.defaultConfig.versionCode + 1) }
+        }
+    }
+}
+dependencies {
+    // Optional local SDK for this package. No client secrets in Gradle, resources or BuildConfig.
+    if (passportSdk != null) {
+        def sdk = rootProject.file(passportSdk)
+        if (!sdk.isFile() || !sdk.name.endsWith('.aar')) {
+            throw new GradleException('qyPassportSdk must point to a local signing SDK .aar')
+        }
+        def implementations = []
+        new java.util.zip.ZipFile(sdk).withCloseable { archive ->
+            def classes = archive.getEntry('classes.jar')
+            if (classes != null) {
+                new java.util.jar.JarInputStream(archive.getInputStream(classes)).withCloseable { jar ->
+                    for (def entry = jar.nextJarEntry; entry != null; entry = jar.nextJarEntry) {
+                        if (entry.name == 'META-INF/services/dev.qingying.viewer.PassportSigner') {
+                            def bytes = jar.readNBytes(4097)
+                            if (bytes.length > 4096) throw new GradleException('Invalid signing SDK registration')
+                            implementations.addAll(new String(bytes, 'UTF-8').readLines()
+                                    .collect { it.replaceFirst(/#.*/, '').trim() }.findAll { !it.isEmpty() })
+                        }
+                    }
+                }
+            }
+        }
+        if (implementations.size() != 1 || !(implementations[0] ==~ /[a-zA-Z_$][a-zA-Z0-9_$.]*/))
+            throw new GradleException('Expected one registered dev.qingying.viewer.PassportSigner implementation')
+        releaseImplementation files(sdk)
+    }
+    implementation 'androidx.annotation:annotation:1.6.0'
+    implementation 'androidx.annotation:annotation-experimental:1.3.1'
+    implementation 'androidx.media3:media3-exoplayer:1.11.2'
+    implementation 'androidx.media3:media3-exoplayer-hls:1.11.2'
+    implementation 'androidx.media3:media3-datasource-okhttp:1.11.2'
+    // Android challenge component. The client owns the native account, password and SMS views.
+    implementation 'com.geetest.sensebot:sensebot:4.4.4'
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+    implementation 'com.google.zxing:core:3.5.3'
+}

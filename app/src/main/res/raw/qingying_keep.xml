@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SenseBot resolves its dialog components by their resource names at runtime. -->
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@drawable/gt3*,@mipmap/gt3*,@layout/gt3*,@string/gt3*,@style/gt3*,@id/gt3*,@id/*geetest*,@id/lay_re,@raw/gt3*" />

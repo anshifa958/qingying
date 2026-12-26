@@ -1,0 +1,87 @@
+name: Android APK
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**/*.md'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Android SDK
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;36.0.0"
+          echo "$ANDROID_HOME/build-tools/36.0.0" >> "$GITHUB_PATH"
+
+      - name: Run offline tests
+        run: |
+          classes="$RUNNER_TEMP/test-classes"
+          mkdir -p "$classes"
+          javac --release 17 -encoding UTF-8 -sourcepath app/src/main/java -d "$classes" tests/*Test.java
+          for test in tests/*Test.java; do
+            java -cp "$classes" "dev.qingying.viewer.$(basename "$test" .java)"
+          done
+
+      - name: Build release APK
+        run: |
+          ./gradlew --no-daemon --console=plain :app:assembleRelease
+          zipalign -f -P 16 4 app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/aligned.apk"
+          python3 tests/audit_apk.py "$RUNNER_TEMP/aligned.apk"
+
+      - name: Sign and verify release
+        id: sign
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.QY_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.QY_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          : "${KEYSTORE_BASE64:?Missing QY_KEYSTORE_BASE64}"
+          : "${KEYSTORE_PASSWORD:?Missing QY_KEYSTORE_PASSWORD}"
+          umask 077
+          store="$(mktemp "$RUNNER_TEMP/qingying.XXXXXXXX")"
+          trap 'rm -f -- "$store"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$store"
+          unset KEYSTORE_BASE64
+          apk="$RUNNER_TEMP/signed.apk"
+          apksigner sign --ks "$store" --ks-type PKCS12 --ks-key-alias qingying \
+            --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEYSTORE_PASSWORD \
+            --v4-signing-enabled false --out "$apk" "$RUNNER_TEMP/aligned.apk"
+          unset KEYSTORE_PASSWORD
+          rm -f -- "$store"
+          zipalign -c -P 16 4 "$apk"
+          apksigner verify --verbose --print-certs "$apk" | tee "$RUNNER_TEMP/cert.txt"
+          grep -Fxq 'Signer #1 certificate SHA-256 digest: 6ac7ca8eaf2ee8047e04d5b2f5bf8afae234edb4f974633e8d01ed444d3e245b' "$RUNNER_TEMP/cert.txt"
+          aapt2 dump badging "$apk" > "$RUNNER_TEMP/badging.txt"
+          head -n 1 "$RUNNER_TEMP/badging.txt"
+          grep -q "^package: name='dev\.qingying\.viewer' " "$RUNNER_TEMP/badging.txt"
+          version="$(sed -n "1s/.*versionName='\([0-9A-Za-z.+_-]*\)'.*/\1/p" "$RUNNER_TEMP/badging.txt")"
+          test -n "$version"
+          file="QingYing-$version.apk"
+          mv "$apk" "$file"
+          echo "file=$file" >> "$GITHUB_OUTPUT"
+          sha256sum "$file" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ steps.sign.outputs.file }}
+          archive: false
+          if-no-files-found: error
