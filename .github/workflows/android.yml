@@ -15,6 +15,10 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    outputs:
+      artifact_id: ${{ steps.artifact.outputs.artifact-id }}
+      version: ${{ steps.sign.outputs.version }}
+      sha256: ${{ steps.sign.outputs.sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -77,11 +81,80 @@ jobs:
           file="QingYing-$version.apk"
           mv "$apk" "$file"
           echo "file=$file" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "sha256=$(sha256sum "$file" | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
           sha256sum "$file" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Upload APK
+        id: artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           path: ${{ steps.sign.outputs.file }}
           archive: false
           if-no-files-found: error
+
+  publish:
+    needs: release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: write
+    concurrency:
+      group: latest-apk
+      cancel-in-progress: false
+    steps:
+      - name: Replace the latest signed APK
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          ARTIFACT_ID: ${{ needs.release.outputs.artifact_id }}
+          VERSION: ${{ needs.release.outputs.version }}
+          SHA256: ${{ needs.release.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          repo="repos/$GH_REPO"
+          head_sha=$(gh api "$repo/commits/main" --jq .sha)
+          if [[ "$head_sha" != "$GITHUB_SHA" ]]; then
+            echo "Skipping an outdated build."
+            exit 0
+          fi
+
+          # The build uploads the APK directly. Unpacking it would invalidate the signature.
+          apk=QingYing.apk
+          gh api "$repo/actions/artifacts/$ARTIFACT_ID/zip" > "$apk"
+          echo "$SHA256  $apk" | sha256sum -c -
+          url="$GITHUB_SERVER_URL/$GH_REPO"
+          notes=$(printf '下载下方的 **QingYing.apk** 覆盖安装。\n\n[构建记录](%s) · [源码](%s)\n\nSHA-256 `%s`' \
+            "$url/actions/runs/$GITHUB_RUN_ID" "$url/commit/$GITHUB_SHA" "$SHA256")
+          if ! gh release view latest >/dev/null; then
+            gh release create latest "$apk" --target "$GITHUB_SHA" --latest --title "轻映 $VERSION" --notes "$notes"
+            exit 0
+          fi
+
+          # Stage the replacement before touching the current download.
+          candidate=QingYing.pending.apk
+          mv "$apk" "$candidate"
+          gh release upload latest "$candidate" --clobber
+          assets=$(gh api "$repo/releases/tags/latest" --jq .assets)
+          new=$(jq -er --arg name "$candidate" --arg hash "sha256:$SHA256" \
+            '.[] | select(.name == $name and .digest == $hash) | .id' <<< "$assets")
+          old=$(jq -r --arg name "$apk" '.[] | select(.name == $name) | .id' <<< "$assets")
+          rename_asset() {
+            gh api --silent -X PATCH "$repo/releases/assets/$1" -f name="$2"
+          }
+          if [[ -n "$old" ]]; then
+            rename_asset "$old" "previous-$old.apk"
+          fi
+          if ! rename_asset "$new" "$apk"; then
+            if [[ -n "$old" ]]; then rename_asset "$old" "$apk"; fi
+            exit 1
+          fi
+          if [[ -n "$old" ]]; then
+            gh api --silent -X DELETE "$repo/releases/assets/$old"
+          fi
+          gh api --silent -X PATCH "$repo/git/refs/tags/latest" -f sha="$GITHUB_SHA" -F force=true
+          gh release edit latest --target "$GITHUB_SHA" --latest --title "轻映 $VERSION" --notes "$notes"
+          gh api "$repo/releases/latest" | jq -e --arg name "$apk" --arg hash "sha256:$SHA256" \
+            '.tag_name == "latest" and any(.assets[]; .name == $name and .digest == $hash)'
