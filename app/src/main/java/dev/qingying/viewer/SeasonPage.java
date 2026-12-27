@@ -351,7 +351,7 @@ final class ArticlePage extends Page {
     void load(){
         body.removeAllViews();body.addView(multi(strong(text(a,title,21,ink)),6),lin(M,W));gap(body,20);
         if(id<=0){error("暂未提供专栏正文");return;}
-        request(()->Bili.get("/x/article/view?id="+id+"&gaia_source=main_web").getJSONObject("data"),d->{
+        request(()->Bili.webGet("/x/article/view","id",""+id,"gaia_source","main_web").getJSONObject("data"),d->{
             String content=Clip.field(d,"content");if(content.isEmpty()){error("暂未提供专栏正文");return;}
             try{
                 JSONArray nodes=new JSONArray(content);

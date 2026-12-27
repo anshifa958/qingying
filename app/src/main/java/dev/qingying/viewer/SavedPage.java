@@ -34,6 +34,9 @@ final class SavedPage extends Page {
     final ArrayList<TextView> labels=new ArrayList<>();
     private final MySeriesPage.Shelf[] series=new MySeriesPage.Shelf[2];
     boolean remote,busy,more;
+    private WatchLater laterQuery;
+    private java.util.concurrent.Future<?> laterJob;
+    private final Runnable searchLater=()->{if(!ended&&remote&&a.account.logged)loadCloud();};
     int folder,serial,pg=1,group,order,limit=35,progressMode;
     String error="",account="";
     private final Map<Long,JSONObject> liveRooms=new HashMap<>();
@@ -61,7 +64,11 @@ final class SavedPage extends Page {
         filter=new EditText(a);filter.setSingleLine(true);filter.setTextSize(14);filter.setTextColor(ink);
         filter.setHintTextColor(muted);filter.setHint("搜索记录");filter.setBackground(round(pale,20));pad(filter,14,0,14,0);
         filter.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
-        filter.setOnEditorActionListener((v,action,event)->{keyboard(v,false);return true;});
+        filter.setOnEditorActionListener((v,action,event)->{
+            keyboard(v,false);
+            if(later()&&remote&&laterQuery==null)loadCloud();
+            return true;
+        });
         search.addView(filter,weight(0,dp(35)));
         TextView close=label(a,"取消",14,sub);click(close,()->showSearch(false));
         search.addView(close,lin(dp(53),M));search.setVisibility(GONE);
@@ -92,7 +99,13 @@ final class SavedPage extends Page {
         }
         filter.addTextChangedListener(new TextWatcher(){
             public void beforeTextChanged(CharSequence s,int p,int c,int n){}
-            public void onTextChanged(CharSequence s,int p,int b,int count){resetList();draw();}
+            public void onTextChanged(CharSequence s,int p,int b,int count){
+                if(later()&&remote&&a.account.logged){
+                    if(s.toString().trim().isEmpty()){loadCloud();return;}
+                    cancelLater();resetList();busy=true;more=false;cloud.clear();error="";draw();
+                    filter.postDelayed(searchLater,300);
+                }else{resetList();draw();}
+            }
             public void afterTextChanged(Editable s){}
         });
         if(loadImmediately){
@@ -103,6 +116,12 @@ final class SavedPage extends Page {
     boolean history(){return Library.HISTORY.equals(key);}
     boolean star(){return Library.STAR.equals(key);}
     boolean later(){return Library.LATER.equals(key);}
+    private void cancelLater(){
+        filter.removeCallbacks(searchLater);
+        if(laterJob!=null)laterJob.cancel(true);
+        laterJob=null;laterQuery=null;serial++;
+    }
+    @Override void close(){if(later())cancelLater();super.close();}
     private void openSubscriptions(){
         if(!current()||!a.account.logged||!account.equals(lib.user))return;
         if(group!=0)switchGroup(0);
@@ -312,7 +331,8 @@ final class SavedPage extends Page {
             }
             group=n;styleTabs();return;
         }
-        group=n;if(history()&&n==2)resetRooms();resetList();draw();
+        group=n;if(history()&&n==2)resetRooms();
+        if(later()&&remote)loadCloud();else{resetList();draw();}
     }
     void showSearch(boolean show){
         if(show&&!a.account.logged){a.account.prompt(true);return;}
@@ -327,7 +347,11 @@ final class SavedPage extends Page {
         if(star()&&group!=0){switchGroup(0);return true;}
         return false;
     }
-    private void chooseOrder(){Panels.options(a,"排序方式",SORT,order,i->{order=i;sort.setText(SORT[i]);resetList();draw();});}
+    private void chooseOrder(){Panels.options(a,"排序方式",SORT,order,i->{
+        if(i==order)return;
+        order=i;sort.setText(SORT[i]);
+        if(later()&&remote)loadCloud();else{resetList();draw();}
+    });}
     private void byProgress(){
         Panels.options(a,"观看状态",new String[]{"全部进度","未看完","已看完"},progressMode,i->{progressMode=i;resetList();draw();});
     }
@@ -345,7 +369,7 @@ final class SavedPage extends Page {
         if(later())for(Clip c:lib.list(Library.HISTORY))progress.put(Library.historyKey(c),c);
         List<Clip> result=new ArrayList<>();
         for(Clip record:source){
-            if(!term.isEmpty()&&!(record.title+record.bv+record.author+record.episode).toLowerCase(Locale.ROOT).contains(term))continue;
+            if(laterQuery==null&&!term.isEmpty()&&!(record.title+record.bv+record.author+record.episode).toLowerCase(Locale.ROOT).contains(term))continue;
             Clip c=record;
             if(history()){
                 if(!WatchRecords.matches(c,group))continue;
@@ -356,13 +380,14 @@ final class SavedPage extends Page {
             }
             result.add(c);
         }
-        if(later())WatchRecords.sort(result,order);
+        if(later()&&laterQuery==null)WatchRecords.sort(result,order);
         return result;
     }
     private void play(){
         List<Clip> selection=displayed();
         long id=remote&&star()&&folder<folders.size()?folders.get(folder):0;
-        VideoQueue queue=new VideoQueue(lib.user,selection,id,pg,id>0&&more&&query().isEmpty());
+        VideoQueue queue=laterQuery!=null?VideoQueue.uploads(lib.user,selection,laterQuery,pg,more)
+            :new VideoQueue(lib.user,selection,id,pg,id>0&&more&&query().isEmpty());
         if(queue.count()==0){toast(a,"当前列表没有可播放的视频");return;}
         a.openQueue(queue,false);
     }
@@ -381,6 +406,10 @@ final class SavedPage extends Page {
     }
     void loadCloud(){
         if(!capable()||!a.account.logged)return;
+        if(later()){
+            cancelLater();
+            laterQuery=new WatchLater(filter.getText().toString(),group==1,order);
+        }
         resetList();remote=true;int mark=++serial;pg=1;busy=true;more=deferred=false;error="";cloud.clear();draw();
         String uid=a.account.mid;
         if(key.equals(Library.STAR)&&folders.isEmpty()){
@@ -400,19 +429,26 @@ final class SavedPage extends Page {
         else fetchPage(mark,1);
     }
     void fetchPage(int mark,int page){
+        if(mark!=serial||ended)return;
         long id=star()?folders.get(folder):0;busy=true;error="";draw();
-        request(()->VideoQueue.read(id,page),data->{
+        WatchLater query=laterQuery;
+        java.util.concurrent.Future<?> job=request(()->query==null?VideoQueue.read(id,page):query.read(page),data->{
             if(serial!=mark)return;
             Set<String> known=new HashSet<>();for(Clip c:cloud)known.add(c.key());
             int before=cloud.size();
             for(Clip c:data.items)if(known.add(c.key()))cloud.add(c);
-            a.account.saved.apply(id,cloud,android.os.SystemClock.elapsedRealtime());
-            pg=page;busy=false;more=star()&&data.next&&cloud.size()>before;draw();
+            a.account.saved.apply(id,cloud,android.os.SystemClock.elapsedRealtime(),
+                query==null||!query.unfinished&&query.keyword.isEmpty()&&query.order==0);
+            pg=Math.max(page,data.through);busy=false;more=data.next&&cloud.size()>before;
+            if(query!=null&&query.order<2)limit=Math.max(limit,cloud.size());
+            draw();
         },s->fail(mark,s));
+        if(query!=null)laterJob=job;
     }
     void fail(int mark,String msg){if(mark==serial){busy=false;error=msg;draw();}}
     void mediaChanged(long id,boolean added){
         if(!remote||!account.equals(lib.user)||!(id==SavedChanges.LATER?later():star()))return;
+        if(later()&&(busy||added&&(order!=0||group!=0||!query().isEmpty()))){loadCloud();return;}
         if(star()){
             int index=folders.indexOf(id);
             if(index<0){reloadFolders();return;}
@@ -421,7 +457,8 @@ final class SavedPage extends Page {
             if(index!=folder||deferred){updateFolder(false);return;}
         }
         int before=cloud.size();
-        a.account.saved.apply(id,cloud,android.os.SystemClock.elapsedRealtime());
+        a.account.saved.apply(id,cloud,android.os.SystemClock.elapsedRealtime(),
+            !later()||order==0&&group==0&&query().isEmpty());
         // Deleting moves the first unseen row onto the last loaded server page.
         if(!added&&more&&!busy&&cloud.size()<before)fetchPage(serial,pg);
         else draw();
@@ -446,7 +483,7 @@ final class SavedPage extends Page {
         if(!a.account.logged){a.account.prompt(true);return;}
         ArrayList<String> names=new ArrayList<>();ArrayList<Runnable> ops=new ArrayList<>();
         if(later()){
-            names.add("搜索当前列表");ops.add(()->showSearch(true));
+            names.add("搜索稍后再看");ops.add(()->showSearch(true));
             names.add("刷新列表");ops.add(this::refresh);
         }
         if(history()){
@@ -479,11 +516,12 @@ final class SavedPage extends Page {
     }
     @Override void onForeground(){
         if(star())subscriptions.refreshIfChanged();
-        if(history())resetRooms();
+        if(history()){resetRooms();a.history.refreshLiveIfVisible();}
         draw();
     }
     @Override void accountChanged(){
         if(!account.equals(lib.user)){
+            if(later())cancelLater();
             resetRooms();
             account=lib.user;serial++;cloud.clear();folders.clear();folderNames.clear();folderSizes.clear();folder=0;busy=more=false;
             remote=capable()&&a.account.logged;error="";
@@ -505,7 +543,8 @@ final class SavedPage extends Page {
         if(history)sync.setText(a.account.logged?a.history.status():"");
         if(!a.account.logged)return;
         filter.setHint(history?"搜索历史记录":star()?"搜索收藏夹":"搜索稍后再看");
-        if(remote&&!error.isEmpty())out.addView(state(a,error,"重试",this::loadCloud),lin(M,dp(155)));
+        boolean retryPage=later()&&more&&!error.isEmpty()&&!cloud.isEmpty();
+        if(remote&&!error.isEmpty()&&!retryPage)out.addView(state(a,error,"重试",this::loadCloud),lin(M,dp(155)));
         List<Clip> list=displayed();playAll.setEnabled(!list.isEmpty());playAll.setAlpha(list.isEmpty()?.48f:1f);
         if(history())liveBadges(list);
         if(star()){
@@ -537,6 +576,7 @@ final class SavedPage extends Page {
         }
         if(count<list.size())PagingFooter.add(out,"加载更多",14,sub,52,()->{limit+=30;draw();});
         else if(busy||history&&a.history.working())out.addView(busy(a),lin(M,dp(65)));
+        else if(retryPage)out.addView(state(a,error,"重试",()->fetchPage(serial,pg+1)),lin(M,dp(95)));
         else if(history&&a.history.next()||remote&&more){
             PagingFooter.add(out,count==0?"查看更早的记录":"加载更多",14,sub,52,()->{if(history)a.history.read(false);else fetchPage(serial,pg+1);});
         }else if(count==0&&(!remote||error.isEmpty())){

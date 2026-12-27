@@ -11,31 +11,30 @@ final class VideoQueue {
     static final class Batch {
         final List<Clip> items=new ArrayList<>();
         boolean next;
+        int through; // A page of unavailable records can be skipped by the loader.
     }
     static Batch read(long folder,int page)throws Exception{
-        boolean favorite=folder>0;
-        String api=favorite?"/x/v3/fav/resource/list?media_id="+folder+"&pn="+page+"&ps=20&order=mtime":"/x/v2/history/toview";
+        if(folder<=0)return new WatchLater("",false,0).read(page);
+        String api="/x/v3/fav/resource/list?media_id="+folder+"&pn="+page+"&ps=20&order=mtime";
         JSONObject data=Bili.get(api).getJSONObject("data");
-        return parse(data,favorite);
+        return favorites(data);
     }
-    static Batch parse(JSONObject data,boolean favorite){
+    static Batch favorites(JSONObject data){
         Batch out=new Batch();
-        JSONArray list=data.optJSONArray(favorite?"medias":"list");
+        JSONArray list=data.optJSONArray("medias");
         if(list==null)return out;
         for(int i=0;i<list.length();i++){
             JSONObject r=list.optJSONObject(i);if(r==null)continue;
             Clip c=Clip.parse(r);if(c==null)continue;
-            if(favorite){
-                c.favoriteId=r.optLong("id",c.aid);c.favoriteType=r.optInt("type",2);
-                c.favoriteAt=r.optLong("fav_time");
-                if(c.published<=0)c.published=r.optLong("pubtime");
-                JSONObject up=r.optJSONObject("upper");c.author=Clip.field(up,"name");c.mid=up==null?0:up.optLong("mid");
-                c.avatar=Clip.norm(Clip.field(up,"face"));c.cover=Clip.norm(Clip.field(r,"cover"));
-                JSONObject count=r.optJSONObject("cnt_info");if(count!=null){c.views=count.optLong("play");c.dm=count.optLong("danmaku",count.optLong("danmu"));}
-            }else WatchRecords.progress(c,r.optInt("progress"),null);
+            c.favoriteId=r.optLong("id",c.aid);c.favoriteType=r.optInt("type",2);
+            c.favoriteAt=r.optLong("fav_time");
+            if(c.published<=0)c.published=r.optLong("pubtime");
+            JSONObject up=r.optJSONObject("upper");c.author=Clip.field(up,"name");c.mid=up==null?0:up.optLong("mid");
+            c.avatar=Clip.norm(Clip.field(up,"face"));c.cover=Clip.norm(Clip.field(r,"cover"));
+            JSONObject count=r.optJSONObject("cnt_info");if(count!=null){c.views=count.optLong("play");c.dm=count.optLong("danmaku",count.optLong("danmu"));}
             out.items.add(c);
         }
-        out.next=favorite&&data.optBoolean("has_more")&&list.length()>0;
+        out.next=data.optBoolean("has_more")&&list.length()>0;
         return out;
     }
     final PlaySequence sequence=new PlaySequence();
@@ -135,7 +134,7 @@ final class VideoQueue {
                 if(owner.current()&&owner.player.finished&&owner.player.listening)owner.player.stopListening();
                 return;
             }
-            add(data.items);page=wanted;more=data.next&&count()>oldSize;
+            add(data.items);page=Math.max(wanted,data.through);more=data.next&&count()>oldSize;
             if(owner.current()){
                 if(action!=owner.player.transportRevision||onEnd&&(!owner.player.finished||!owner.player.canPlay()))return;
                 if(count()>oldSize)ready.run();

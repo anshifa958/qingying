@@ -18,6 +18,7 @@ final class Session {
     private static final String ALIAS="qingying.account.v1";
     private static final String[] ALLOWED={"SESSDATA","bili_jct","DedeUserID","DedeUserID__ckMd5","sid"};
     static volatile Session active;
+    final Wbi wbi=new Wbi();
     private final Map<String,String> jar=new LinkedHashMap<>();
     private static final String APP="app_grant_v1";
     private volatile AppGrant grant;

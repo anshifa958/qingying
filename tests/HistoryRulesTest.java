@@ -21,6 +21,15 @@ public final class HistoryRulesTest {
         check(!HistoryRules.recordable("video","BV1",0,23,false));
         check(!HistoryRules.recordable("video","BV1",1,0,false));
         check(HistoryRules.recordable("video","BV1",1,0,true));
+        HistoryRules.LiveVisit live=new HistoryRules.LiveVisit();
+        check(!live.begin(0,true,true));
+        check(!live.begin(101,false,true));
+        check(!live.begin(101,true,false));
+        check(live.begin(101,true,true));
+        check(!live.begin(101,false,false));
+        check(!live.begin(101,true,true));
+        check(!live.begin(101,true,true));
+        check(new HistoryRules.LiveVisit().begin(101,true,true));
         check(HistoryRules.recordable("video","BV1",1,1,false));
         long t=3_000_000_000L;
         check(HistoryRules.remoteWins(t,t+1,true));

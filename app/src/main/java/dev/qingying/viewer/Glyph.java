@@ -58,6 +58,7 @@ final class Glyph extends View {
         set("coin","M 8 8 L 16 8 M 12 8 L 12 18 M 8 15 L 8 12 L 16 12 L 16 15");
         set("expand","M 3 9 L 3 3 L 9 3 M 15 3 L 21 3 L 21 9 M 3 15 L 3 21 L 9 21 M 15 21 L 21 21 L 21 15");
         set("refresh","M 20 10 C 19 -1 3 1 3 12 C 3 23 19 25 21 14 M 15 9 L 21 11 L 23 5");
+        set("feedRefresh","M 4.6 17.9 C -1.6 9.8 6.2 -1 15.8 3.1 M 4.6 13.2 L 4.6 18 L 1 18 M 19.4 6.1 C 25.6 14.2 17.8 25 8.2 20.9 M 19.4 10.8 L 19.4 6 L 23 6");
         set("settings","M 7 3 L 17 3 L 22 12 L 17 21 L 7 21 L 2 12 Z");
         set("moon","M 10 2 C -3 6 2 24 15 21 Q 21 19 22 14 C 13 18 6 10 10 2 Z");
         set("wallet","M 21 9 L 21 6 Q 21 5 20 5 L 5 5 Q 2 5 2 8 L 2 18 Q 2 21 5 21 L 19 21 Q 21 21 21 19 L 21 16 M 4 5 L 16 2 L 17 5 M 21 10 L 16 10 Q 13 10 13 13 Q 13 16 16 16 L 22 16 L 22 10 Z M 16.5 13 L 17 13");
@@ -65,6 +66,7 @@ final class Glyph extends View {
         set("book","M 3 3 L 11 3 L 12 5 L 14 3 L 21 3 L 21 19 L 14 19 L 12 21 L 10 19 L 3 19 Z M 12 5 L 12 20");
         set("play","M 6 3 L 21 12 L 6 21 Z");
         set("pause","M 7 4 L 7 20 M 17 4 L 17 20");
+        set("castPower","M 12 2 L 12 12 M 6.5 4.5 C -1 10 3 21 12 21 C 21 21 25 10 17.5 4.5");
         set("skipNext","M 5 4 L 17 12 L 5 20 Z M 19 4 L 19 20");
         set("lock","M 5 11 L 19 11 L 19 21 L 5 21 Z M 8 11 L 8 7 C 8 1 16 1 16 7 L 16 11 M 12 15 L 12 17");
         set("unlock","M 5 11 L 19 11 L 19 21 L 5 21 Z M 8 11 L 8 7 C 8 1 16 1 16 7 M 12 15 L 12 17");
@@ -112,6 +114,17 @@ final class Glyph extends View {
         c.save();c.translate((getWidth()-s)/2,(getHeight()-s)/2);c.scale(s/24,s/24);
         p.setColor(color);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(1.65f);
         String key=id;
+        if(key.equals("castPrev")||key.equals("castNext")){
+            boolean ahead=key.equals("castNext");
+            c.save();
+            if(ahead)c.scale(-1,1,12,12);
+            p.setStrokeWidth(1.55f);
+            c.drawArc(3,4,21,22,-90,310,false,p);
+            c.drawLine(12,4,15,1.5f,p);c.drawLine(12,4,15,6.5f,p);
+            c.restore();
+            p.setStyle(Paint.Style.FILL);p.setTypeface(Typeface.DEFAULT_BOLD);p.setTextAlign(Paint.Align.CENTER);
+            p.setTextSize(8.5f);c.drawText("10",12,16,p);c.restore();return;
+        }
         if(id.equals("dislike")){c.rotate(180,12,12);key="thumb";}
         if(id.equals("commentDislike")){c.rotate(180,12,12);key="commentLike";}
         if(key.equals("commentLike")&&isSelected())p.setStyle(Paint.Style.FILL_AND_STROKE);

@@ -74,6 +74,14 @@ public final class LiveRoomManifestTest {
         check(!pair.advertised.contains(10000));
         check(Streams.parseRoom(7,data(hls,direct)).liveDirect.equals(pair.liveDirect));
         check(Streams.parseRoom(7,data(hls)).liveDirect.isEmpty());
+        List<Integer> renewals=new ArrayList<>();
+        Streams renewed=pair.renewLive(400,(room,qn)->{
+            check(room==987654L);renewals.add(qn);return offered(qn);
+        });
+        check(renewals.equals(List.of(400))&&renewed.advertised.contains(80));
+        check(renewed.liveDirect.isEmpty()&&renewed.videos.keySet().equals(Set.of(400)));
+        rejected(()->pair.renewLive(400,(room,qn)->offered(250,250,80)));
+        rejected(()->pair.renewLive(400,(room,qn)->Streams.parseRoom(7,data(hls).put("room_id",19))));
         List<Integer> startupCalls=new ArrayList<>();
         Streams startup=Streams.room(987654,400,(room,q)->{
             startupCalls.add(q);return q==400?offered(10000,10000,400,250,150,80):offered(250,250,150,80);

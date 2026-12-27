@@ -68,18 +68,30 @@ final class Interactions {
         }
         // A search page already has the relation attributes for the whole set of users.
         void bind(Page page,Clip clip,TextView button,Integer attribute){
+            bind(page,clip,button,attribute,null);
+        }
+        // A profile can wait for the actual label instead of drawing a temporary grey button.
+        void bind(Page page,Clip clip,TextView button,Integer attribute,Runnable onReady){
             MainActivity a=page.a;
             boolean refresh=current==button&&identity==Session.active&&creator==clip.mid;
             long mid=creator=clip.mid;
             Session actor=identity=Session.active;
             current=button;bound=clip;int stamp=++version;
-            if(mid<=0||a.account.mid.equals(Long.toString(mid))){button.setVisibility(View.GONE);return;}
-            button.setVisibility(View.VISIBLE);
+            if(mid<=0||a.account.mid.equals(Long.toString(mid))){
+                button.setVisibility(View.GONE);
+                if(onReady!=null)onReady.run();
+                return;
+            }
+            Runnable reveal=()->{
+                button.setVisibility(View.VISIBLE);
+                if(onReady!=null)onReady.run();
+            };
             if(!a.account.logged||actor==null){
                 setFollow(button,false);
-                click(button,()->signInToFollow(page,clip,()->update(mid,true)));return;
+                click(button,()->signInToFollow(page,clip,()->update(mid,true)));reveal.run();return;
             }
             if(!refresh){
+                button.setVisibility(onReady==null?View.VISIBLE:View.INVISIBLE);
                 button.setSelected(false);button.setText("…");button.setTextColor(muted);button.setBackground(round(chip,22));
             }
             button.setEnabled(false);
@@ -89,7 +101,7 @@ final class Interactions {
                 if(value==128){
                     button.setSelected(false);button.setText("已拉黑");button.setTextColor(muted);button.setBackground(round(chip,22));
                     click(button,()->ChatPage.block(page,clip,()->bind(page,clip,button)));
-                    return;
+                    reveal.run();return;
                 }
                 setFollow(button,value==2||value==6);
                 click(button,()->{
@@ -102,12 +114,14 @@ final class Interactions {
                             ()->{a.account.relationChanged(mid,following?2:1);update(mid,!following);toast(a,"已"+action);});
                     });
                 });
+                reveal.run();
             };
             Bili.Failure retry=s->{
                 if(stamp!=version||actor!=Session.active)return;
                 button.setEnabled(true);
                 if("…".contentEquals(button.getText()))button.setText("重试");
                 click(button,()->bind(page,clip,button));
+                reveal.run();
             };
             Integer recent=a.account.relations.attribute(mid,android.os.SystemClock.elapsedRealtime());
             if(recent!=null)ready.accept(recent);
@@ -241,14 +255,7 @@ final class Interactions {
     static void laterChoice(MainActivity a,Clip clip){
         Page page=a.current();Session actor=Session.active;
         if(page==null||actor==null||clip.aid<=0)return;
-        page.request(()->{
-            JSONArray items=Bili.get("/x/v2/history/toview").getJSONObject("data").optJSONArray("list");
-            if(items!=null)for(int i=0;i<items.length();i++){
-                JSONObject entry=items.optJSONObject(i);
-                if(entry!=null&&entry.optLong("aid")==clip.aid)return true;
-            }
-            return false;
-        },found->{
+        page.request(()->WatchLater.contains(clip.aid),found->{
             if(!page.current()||actor!=Session.active)return;
             boolean exists=a.account.saved.contains(SavedChanges.LATER,clip.aid,found);
             String prompt=exists?"从账号的稍后再看中移除？":"添加到账号的稍后再看？";

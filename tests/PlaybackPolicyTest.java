@@ -10,6 +10,35 @@ public final class PlaybackPolicyTest {
         if(!pass)throw new AssertionError(what);
     }
     public static void main(String[] args){
+        String media="//fixture.bilivideo.com/file.mp4?a=3%2Btest&sign=a+b";
+        for(String prefix:new String[]{"http:","https:"})
+            test(castAddress(prefix+media,false).equals(prefix+media),"keep signed URL scheme and query for casting");
+        test(castAddress(media,false).equals("https:"+media),"supply missing scheme");
+        test(!trustedMedia("http:"+media,false)&&trustedCastMedia("http:"+media,false),"HTTP permitted only for TV");
+        test(trustedCastMedia("http://fixture.bilivideo.com:80/test.mp4",false),"explicit port");
+        for(String unsafe:new String[]{"http:"+media+"&access_key=fake",media+"&%63ookie=secret",
+                "ftp://fixture.bilivideo.com/test.mp4","//example.com/video.mp4","http://user@fixture.bilivideo.com/video.mp4"})
+            test(castAddress(unsafe,false).isEmpty(),"untrusted cast address");
+        String mix="0123456789abcdef0123456789abcdef";
+        String dash=videoRequest("BV1abcdefghj",123,0,false,mix,1700000000L);
+        String mp4=videoRequest("BV1abcdefghj",123,64,true,mix,1700000000L);
+        test(dash.startsWith("/x/player/wbi/playurl?")&&initialRequest(dash)&&dash.contains("&w_rid=")
+            &&dash.contains("fnval=4048")&&dash.contains("fourk=1")&&dash.contains("qn=127"),"signed ordinary lookup");
+        test(initialRequest(mp4)&&mp4.contains("&w_rid=")&&mp4.contains("&fnval=1&")
+            &&mp4.contains("platform=html5")&&mp4.contains("qn=64"),"signed compatibility MP4");
+        test(initialRequest(LiveQuality.request(15,400,mix,1700000000L)),"live lookup");
+        for(boolean ogv:new boolean[]{true,false}){
+            String url=signedEpisode(ogv,123,456,789,555,"BV1abcdefghj",80,false,mix,1700000000L);
+            test(initialRequest(url)&&playPath(url.split("\\?")[0])&&url.startsWith((ogv?OGV:CacheRequest.EPISODE)+"?"),"episode route");
+            test(url.contains("ep_id=123&")&&url.contains("cid=456&")&&url.contains("season_id=789&")
+                &&url.contains("w_rid=")&&url.contains("qn=80&")&&url.contains("biz_type=ogv")==ogv,"signed episode");
+        }
+        for(String denied:new String[]{null,VIDEO,VIDEO+"/extra?q=1","//other.test"+VIDEO+"?cid=123",
+                LiveQuality.PLAY_INFO.replace(".com/",".com.other.test/")+"?room_id=1",
+                LiveQuality.PLAY_INFO.replace("https:","http:")+"?room_id=1",
+                "/x/web-interface/archive/like?aid=1","/x/player/playurl?cid=123",
+                OGV+"/extra?ep_id=123",CacheRequest.EPISODE+"x?ep_id=123","https://video.example.test/stream.m4s?x=1"})
+            test(!initialRequest(denied),"no second connection outside playback API");
         long id=123456;
         String link=url(id);
         for(String valid:new String[]{link,link+"?from=share",link+"#t=10",link+"/","标题 "+link+"。","EP123456","https://m.bilibili.com/bangumi/play/ep123456"})
@@ -21,6 +50,7 @@ public final class PlaybackPolicyTest {
         for(int q:Quality.IDS){
             String primary=episodeRequest(id,44565007785L,q,false),progressive=episodeRequest(id,44565007785L,q,true);
             for(String path:new String[]{primary,progressive}){
+                test(initialRequest(path),"episode lookup");
                 test(playPath(path.split("\\?")[0]),"api header scope");
                 test(path.contains("ep_id=123456&cid=44565007785&qn="+(q==0?127:q)+"&"),"ids or quality");
             }

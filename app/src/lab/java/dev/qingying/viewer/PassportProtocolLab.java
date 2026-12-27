@@ -267,7 +267,7 @@ final class PassportProtocolLab {
         Passport.User changed=Passport.resume(old,api).user;
         require(changed.session!=old&&api.renewals==1&&api.confirms==1&&changed.session.cookies().contains("fixture-new-cookie")
             &&!old.cookies().contains("fixture-new-cookie")&&!changed.box.isEmpty(),"confirmed renewal");checks++;
-        String feed=changed.session.authorizeApi(api.client,AppPassport.Action.FEED,FeedSource.APP.request(0),AppGrant.now());
+        String feed=changed.session.authorizeApi(api.client,AppPassport.Action.FEED,FeedSource.APP.request(0,fields->{throw new AssertionError("WBI on App feed");}),AppGrant.now());
         require(feed.contains("access_key=fixture-app-new")&&feed.contains("sign=offline-test-signature")
             &&!feed.contains("refresh")&&!feed.contains("cookie")&&!feed.contains("mobile_access_key"),"route-specific access");checks++;
         for(String failure:new String[]{"confirmFailed","otherRenew","refreshOffline"}){

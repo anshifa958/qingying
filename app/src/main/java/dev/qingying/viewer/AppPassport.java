@@ -111,22 +111,27 @@ final class AppPassport {
             if(pili){
                 // The built-in client uses a different request profile for token operations.
                 boolean tokenOp=action==Action.INFO||action==Action.REFRESH||action==Action.CONFIRM;
+                boolean feed=action==Action.FEED;
+                boolean content=feed||action==Action.CAST||action==Action.LIVE_FEED||action==Action.LIVE_AREA
+                    ||action==Action.LIVE_TAGS||action==Action.SAVE_LIVE_TAGS;
+                String app=feed?FeedSource.MOBILE:content?Constants.APP_MOBILE:mobile;
                 if(action.scan()){
                     // Scan authorization requires build and statistics only.
                     values.put("build","2001100");
                     values.put("statistics",Constants.statistics);
                 }else if(!tokenOp&&action!=Action.COIN&&action!=Action.LIKE){
-                    boolean liveList=action==Action.LIVE_FEED||action==Action.LIVE_AREA;
-                    values.put("mobi_app",liveList?"android":mobile);
+                    values.put("mobi_app",app);
                     values.put("platform","android");
-                    values.put("build",liveList||action==Action.LIVE_TAGS||action==Action.SAVE_LIVE_TAGS?"8430300":"2001100");
+                    values.put("build",content?Constants.APP_BUILD:"2001100");
                 }
                 values.put("ts",Long.toString(AppGrant.now()));
-                headers=new Headers.Builder().add("User-Agent",Constants.userAgent)
-                    .add("env","prod").add("app-key",mobile)
+                headers=new Headers.Builder().add("env","prod")
                     .add("x-bili-trace-id",Constants.traceId)
                     .add("x-bili-aurora-eid","").add("x-bili-aurora-zone","")
                     .add("bili-http-engine","cronet");
+                if(feed)FeedSource.appHeaders(headers::add);
+                else headers.add("User-Agent",content?Constants.userAgentApp:Constants.userAgent).add("app-key",app);
+                if(action==Action.LIVE_FEED)headers.add("buvid",PiliSigner.buvid());
                 if(action.login()){
                     String buvid=PiliSigner.buvid();
                     values.put("buvid",buvid);values.put("local_id",buvid);

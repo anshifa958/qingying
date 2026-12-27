@@ -12,22 +12,37 @@ import static dev.qingying.viewer.Ui.*;
 final class FeedRows extends LinearLayout {
     private final MainActivity a;
     private final PullScroll scroll;
-    private final Runnable onHide;
-    private int columns,kind;
+    private final Runnable onHide,onRefresh;
+    private int columns,kind,boundary;
     private boolean scheduled;
     private static final int LIVE=0,TILES=1,SINGLE=2,POPULAR=3;
 
-    FeedRows(MainActivity a,PullScroll scroll,Runnable onHide){
-        super(a);this.a=a;this.scroll=scroll;this.onHide=onHide;setOrientation(VERTICAL);
+    FeedRows(MainActivity a,PullScroll scroll,Runnable onHide,Runnable onRefresh){
+        super(a);this.a=a;this.scroll=scroll;this.onHide=onHide;this.onRefresh=onRefresh;setOrientation(VERTICAL);
     }
-    void bind(List<Clip> data,int lane,boolean single){
+    private View refreshMarker(){
+        LinearLayout line=row(a);line.setGravity(Gravity.CENTER);
+        line.addView(label(a,"刚刚看到这里，点击刷新",13,PINK),lin(W,M));
+        line.addView(icon(a,"feedRefresh",PINK,17),marg(dp(17),M,dp(11),0,0,0));
+        click(line,onRefresh);line.setFocusable(true);
+        return line;
+    }
+    void bind(List<Clip> data,int lane,boolean single,int marker){
         int mode=lane==HomePanel.LIVE?LIVE:lane==HomePanel.HOT?POPULAR:single?SINGLE:TILES;
         int across=mode==LIVE||mode==TILES?Cards.columns(a):1;
-        if(columns!=across||kind!=mode){columns=across;kind=mode;removeAllViews();}
-        int n=(data.size()+columns-1)/columns;
+        int split=lane==HomePanel.RECOMMEND&&marker>0&&marker<data.size()?marker:0;
+        if(columns!=across||kind!=mode||boundary!=split){
+            columns=across;kind=mode;boundary=split;removeAllViews();
+        }
         int edge=mode==LIVE?ux(16):mode==TILES?ux(9):0;
-        for(int i=0;i<n;i++){
-            int first=i*columns,end=Math.min(data.size(),first+columns);
+        int i=0;
+        for(int first=0;first<data.size();){
+            if(split>0&&first==split){
+                if(i==getChildCount())addView(refreshMarker(),marg(M,dp(50),edge,edge,edge,0));
+                i++;
+            }
+            // A partial row before the marker belongs entirely to the new batch.
+            int end=Math.min(first<split?split:data.size(),first+columns);
             Slot slot;
             if(i<getChildCount())slot=(Slot)getChildAt(i);
             else{
@@ -38,9 +53,10 @@ final class FeedRows extends LinearLayout {
             if(slot.data==null||!part.equals(slot.data)){
                 slot.removeAllViews();slot.data=new ArrayList<>(part);
             }
-            if(scroll.getScrollY()==0&&i<4)slot.display(true);
+            if(scroll.getScrollY()<=ux(105)&&i<4)slot.display(true);
+            first=end;i++;
         }
-        if(getChildCount()>n)removeViews(n,getChildCount()-n);
+        if(getChildCount()>i)removeViews(i,getChildCount()-i);
         schedule();
     }
     void schedule(){
@@ -55,7 +71,7 @@ final class FeedRows extends LinearLayout {
         int y=scroll.getScrollY()-((View)getParent()).getTop()-getTop();
         int pad=Math.max(dp(280),h*2/3);
         for(int i=0;i<getChildCount();i++){
-            Slot slot=(Slot)getChildAt(i);
+            if(!(getChildAt(i) instanceof Slot slot))continue;
             if(slot.getHeight()==0)continue;
             boolean visible=slot.getBottom()>=y-pad&&slot.getTop()<=y+h+pad;
             slot.display(visible);

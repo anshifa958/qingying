@@ -17,6 +17,7 @@
   "autoplay": true,
   "autoFull": false,
   "autoNext": false,
+  "castAutoNext": true,
   "repeatMode": 0,
   "resume": true,
 

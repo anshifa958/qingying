@@ -30,11 +30,15 @@ public final class Constants {
     public static final String statistics =
             "{\"appId\":5,\"platform\":3,\"version\":\"2.0.1\",\"abtest\":\"\"}";
 
-    // App 参数
-    public static final String userAgentApp =
-            "Mozilla/5.0 BiliDroid/8.43.0 (bbcallen@gmail.com) os/android model/android mobi_app/android build/8430300 channel/master innerVer/8430300 osVer/15 network/2";
+    // App content requests share a build. Only the home feed uses the international identifier.
+    static final String APP_MOBILE="android", APP_BUILD="8430300", APP_VERSION="8.43.0";
+    static String appAgent(String mobile){
+        return "Mozilla/5.0 BiliDroid/"+APP_VERSION+" (bbcallen@gmail.com) os/android model/android mobi_app/"+mobile
+            +" build/"+APP_BUILD+" channel/master innerVer/"+APP_BUILD+" osVer/15 network/2";
+    }
+    public static final String userAgentApp = appAgent(APP_MOBILE);
     public static final String statisticsApp =
-            "{\"appId\":1,\"platform\":3,\"version\":\"8.43.0\",\"abtest\":\"\"}";
+            "{\"appId\":1,\"platform\":3,\"version\":\""+APP_VERSION+"\",\"abtest\":\"\"}";
 
     // 请求头模板。此处不执行网络请求。
     public static final Map<String, String> baseHeaders;

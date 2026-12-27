@@ -36,10 +36,17 @@ final class FeedLab {
             late=true;return Collections.singletonList(Lab.item(811));
         }
         if(fail)throw new Bili.Problem("合成连接错误");
-        return Collections.singletonList(Lab.item((source==APP?300:400)+pg));
+        List<Clip> result=new ArrayList<>();
+        if(source==WEB&&pg==2)result.add(Lab.item(400));
+        for(int i=0;i<12;i++)result.add(Lab.item((source==APP?300:400)+pg+i*1000));
+        return result;
     }
     private boolean item(int index,int number){
         return index<lane.records.size()&&Lab.item(number).key().equals(lane.records.get(index).key());
+    }
+    private int markerRow(){
+        for(int i=0;i<lane.rows.getChildCount();i++)if(lane.rows.getChildAt(i).isClickable())return i;
+        return -1;
     }
     void run(Runnable done){
         parse();
@@ -58,17 +65,24 @@ final class FeedLab {
             check(!panel.setSource(APP)&&requests.size()==1,"Selecting the same source is a no-op");
             check(panel.setSource(WEB)&&storage.feedSource()==WEB,"Immediate, persisted web switch");
             lab.await(()->!lane.loading,()->{
-                check(lane.records.size()==1&&item(0,400)&&lane.page==0,"Only web records remain");
+                check(lane.records.size()==10&&item(0,400)&&lane.page==0,"Ten initial web recommendations");
                 check(storage.p.getInt(WEB.cursor(storage.user),-1)==1,"Cursor persisted");
                 lane.load(false);
                 lab.await(()->!lane.loading,()->{
-                    check(lane.records.size()==2&&item(1,401)&&lane.page==1,"Web append");
+                    check(lane.records.size()==22&&item(10,401)&&lane.page==1,"Web append");
+                    check(markerRow()<0,"No previous batch marker on initial load or append");
                     panel.reload();
                     lab.await(()->!lane.loading,()->{
-                        check(lane.records.size()==1&&item(0,402)&&lane.page==2,"New web refresh without duplicates");
+                        check(lane.records.size()==20&&item(0,402)&&item(10,400)&&item(19,9400)&&lane.page==2,
+                            "Refresh keeps only the previous ten behind ten unique videos");
+                        int columns=panel.single?1:Cards.columns(a);
+                        check(markerRow()==(10+columns-1)/columns,"Full-width refresh marker after the new batch");
+                        panel.toggleDislike(lane.records.get(0));
+                        check(markerRow()==(9+columns-1)/columns,"Hidden new cards never mix with old cards");
+                        panel.toggleDislike(lane.records.get(0));
                         panel.setSource(APP);
                         lab.await(()->!lane.loading,()->{
-                            check(lane.records.size()==1&&item(0,300)&&lane.page==0,"Fresh mobile page after switch");
+                            check(lane.records.size()==10&&item(0,300)&&lane.page==0&&markerRow()<0,"Fresh mobile page after switch");
                             release.countDown();lab.await(()->late,()->lab.main.postDelayed(()->mobile(done),160));
                         });
                     });
@@ -77,20 +91,20 @@ final class FeedLab {
         });
     }
     private void mobile(Runnable done){
-        check(item(0,300)&&lane.records.size()==1,"A stale result replaced a newer source");
-        check(storage.recommendations().size()==1&&storage.recommendations().get(0).key().equals(Lab.item(300).key()),"Current cache");
+        check(item(0,300)&&lane.records.size()==10,"A stale result replaced a newer source");
+        check(storage.recommendations().size()==10&&storage.recommendations().get(0).key().equals(Lab.item(300).key()),"Current cache");
         check(storage.list(WEB.cache(storage.user)).get(0).key().equals(Lab.item(402).key()),"Independent stored web data");
         lane.load(false);
         lab.await(()->!lane.loading,()->{
-            check(item(0,300)&&item(1,301)&&lane.page==1,"App append");
+            check(item(0,300)&&item(10,301)&&lane.page==1,"App append");
             fail=true;panel.setSource(WEB);
-            check(item(0,402)&&lane.records.size()==1&&panel.source==WEB,"Loading target cache, no data from previous source");
+            check(item(0,402)&&item(10,400)&&lane.records.size()==20&&panel.source==WEB,"Loading target cache, no data from previous source");
             lab.await(()->!lane.loading,()->{
                 check(item(0,402)&&lane.info.contains("Web 端")&&lane.failedRefresh,"Failure keeps target feed and says which source failed");
                 check(storage.p.getInt(WEB.cursor(storage.user),-1)==3,"No cursor advance on network failure");
                 fail=false;panel.reload();
                 lab.await(()->!lane.loading,()->{
-                    check(item(0,403)&&lane.page==3,"Retry after failure");
+                    check(item(0,403)&&item(10,402)&&lane.records.size()==20&&lane.page==3,"Retry after failure");
                     check(requests.equals(Arrays.asList("app:0","web:0","web:1","web:2","app:0","app:1","web:3","web:3")),"Unexpected fallback or duplicate fetch");
                     for(HomePanel.Lane section:panel.pages)section.clear();
                     a.stack.removeView(panel);
@@ -119,6 +133,11 @@ final class FeedLab {
             check(clip.mid==26&&"演示".equals(clip.author)&&"动画".equals(clip.zone),"Mobile owner and zone");
             check(clip.views==151000&&clip.dm==7449&&clip.likes==630000&&clip.orientation==2,"Mobile tags and counters");
             check(clip.cover.equals("https://example.invalid/image")&&clip.url().contains(clip.bv),"HTTPS cover and canonical share");
+            JSONObject portrait=new JSONObject(card.toString()).put("rcmd_reason","63万点赞")
+                .put("uri","bilibili://video/170001?cid=863&player_height=1920&player_rotate=0&player_width=1080");
+            Clip ready=FeedCards.parse(APP,new JSONObject().put("items",new JSONArray().put(portrait))).get(0);
+            check(ready.orientation==2&&"63万点赞 | 竖屏".equals(BadgePolicy.line(ready.orientation,ready.likes,ready.badge))
+                &&ready.uri.isEmpty(),"Display both labels on first bind without retaining a player link");
             JSONObject web=new JSONObject().put("goto","av").put("bvid",clip.bv).put("title","网页端视频").put("id",170001);
             check(FeedCards.parse(WEB,new JSONObject().put("item",new JSONArray().put(web))).get(0).key().equals(clip.key()),"Common key across feeds");
             try{FeedCards.parse(WEB,new JSONObject().put("items",apps));check(false,"Wrong response shape accepted");}

@@ -15,9 +15,10 @@ final class CreatorPage extends Page {
     static final int HOME=0,DYNAMIC=1,UPLOADS=2;
     final long mid;
     private final Clip creator=new Clip();
-    private final LinearLayout head,items,controls,wrapper,sticky;
+    private final LinearLayout root,head,items,controls,wrapper,sticky;
     private final FrameLayout content;
-    private final TextView title;
+    private final View loading;
+    private final TextView title,followButton;
     private final TabStrip tabs;
     private final PullScroll scroll;
     private final List<CreatorFeed.Section> sections=new ArrayList<>();
@@ -25,9 +26,9 @@ final class CreatorPage extends Page {
     private final Interactions.FollowControl follow=new Interactions.FollowControl();
     private FollowingView updates;
     private JSONObject profile;
-    private TextView followButton;
     private final TextView[] metrics=new TextView[3];
-    private boolean expanded,alternate,hasMore,collapsed;
+    private boolean expanded,alternate,hasMore,collapsed,loadingProfile=true,waitingAvatar;
+    private final Runnable revealAfterWait=this::reveal;
     private int category,stamp,page;
     private CreatorFeed source;
     private Future<?> pending;
@@ -35,7 +36,9 @@ final class CreatorPage extends Page {
     CreatorPage(MainActivity a,long mid,String name){this(a,mid,name,UPLOADS);}
     CreatorPage(MainActivity a,long uid,String name,int initial){
         super(a);mid=uid;creator.mid=uid;creator.author=name;creator.kind="creator";
-        LinearLayout root=col(a);addView(root,box(M,M));
+        root=col(a);root.setVisibility(GONE);addView(root,box(M,M));
+        loading=busy(a);loading.setBackgroundColor(Ui.back);addView(loading,box(M,M));
+        followButton=label(a,"",13,sub);followButton.setVisibility(INVISIBLE);
         LinearLayout toolbar=row(a);toolbar.setBackgroundColor(paper);root.addView(toolbar,lin(M,dp(52)));
         toolbar.addView(button(a,"back",sub,23,"返回",a::pop),lin(dp(52),M));
         title=text(a,"",16,ink);toolbar.addView(title,weight(0,M));
@@ -56,8 +59,30 @@ final class CreatorPage extends Page {
         scroll.setOnScrollChangeListener((v,x,y,px,py)->{
             if(tabs.selected!=DYNAMIC)syncHeader();
         });
-        header();profile();show(initial);
+        // Profile, relation (onForeground) and posts load concurrently, behind one loading view.
+        profile();show(initial);
     }
+    private void reveal(){
+        if(ended||root.getVisibility()==VISIBLE)return;
+        removeCallbacks(revealAfterWait);
+        loading.setVisibility(GONE);root.setVisibility(VISIBLE);
+    }
+    private void revealWhenReady(){
+        if(!loadingProfile&&!waitingAvatar&&followButton.getVisibility()!=INVISIBLE)reveal();
+    }
+    private void profileReady(){
+        header();loadingProfile=false;
+        // The hidden portrait cannot start its normal on-screen image request yet.
+        // Warm the same cache before the first draw, without waiting on a slow CDN indefinitely.
+        waitingAvatar=!creator.avatar.isEmpty()&&Photos.cached(creator.avatar)==null;
+        postDelayed(revealAfterWait,220);
+        if(waitingAvatar)Photos.fetch(a,creator.avatar,bitmap->{
+            if(ended)return;
+            waitingAvatar=false;revealWhenReady();
+        });
+        revealWhenReady();
+    }
+    @Override void close(){removeCallbacks(revealAfterWait);super.close();}
     private boolean own(){return a.account.mid.equals(Long.toString(mid));}
     // The header is part of the scroll range. Only translate the tabs past the pin point.
     static int pinnedTranslation(int y,int top){return Math.max(0,y-top);}
@@ -83,11 +108,11 @@ final class CreatorPage extends Page {
             creator.avatar=Clip.norm(Clip.field(user,"face"));
             creator.author=Clip.or(Clip.field(user,"name"),creator.author);creator.intro=Clip.field(user,"sign");
             if(collapsed)title.setText(creator.author);
-            header();
+            profileReady();
             List<CreatorFeed.Section> embedded=CreatorFeed.Section.embedded(d);
             if(embedded!=null){sections.addAll(embedded);controls();}
             else loadSections();
-        },why->{if(current())toast(a,why);loadSections();});
+        },why->{profileReady();if(current())toast(a,why);loadSections();});
     }
     private void loadSections(){
         request(()->CreatorFeed.Section.list(mid),s->{sections.clear();sections.addAll(s);controls();},why->{});
@@ -108,7 +133,6 @@ final class CreatorPage extends Page {
         return Clip.or(Clip.field(mobile,"desc"),Clip.or(Clip.field(mobile,"title"),Clip.field(web,"title"))).trim();
     }
     private void header(){
-        head.removeAllViews();
         JSONObject data=profile==null?new JSONObject():profile,user=data.optJSONObject("card");
         LinearLayout area=row(a);area.setPadding(dp(18),dp(7),dp(11),0);
         int verification=CreatorAvatar.verification(user);
@@ -119,11 +143,7 @@ final class CreatorPage extends Page {
         metric(counts,"关注",user==null?-1:user.optLong("attention",user.optLong("friend",-1)),1);
         metric(counts,"获赞",data.optLong("like_num",-1),0);
         countsChanged();
-        followButton=label(a,"",13,sub);
-        if(profile!=null&&!own()){
-            meta.addView(followButton,marg(M,dp(30),dp(5),dp(4),dp(5),0));
-            bindFollow();
-        }
+        meta.addView(followButton,marg(M,dp(30),dp(5),dp(4),dp(5),0));
         head.addView(area,lin(M,W));
         LinearLayout names=row(a);pad(names,13,5,12,0);
         TextView name=strong(text(a,Clip.or(creator.author,"UP 主"),17,PINK));name.setMaxWidth(dp(208));names.addView(name,lin(W,M));
@@ -162,7 +182,7 @@ final class CreatorPage extends Page {
         gap(head,5);
     }
     private void bindFollow(){
-        if(followButton!=null)follow.bind(this,creator,followButton);
+        follow.bind(this,creator,followButton,null,root.getVisibility()==VISIBLE?null:this::revealWhenReady);
     }
     private void chat(){
         if(!a.account.logged){a.login(()->{if(current())chat();});return;}
@@ -175,7 +195,7 @@ final class CreatorPage extends Page {
             a.startActivity(Intent.createChooser(send,"分享个人空间"));
         };
         if(own()){Panels.options(a,"个人空间",new String[]{"分享","复制链接"},-1,i->{if(i==0)share.run();else a.copy(url);});return;}
-        String label=followButton!=null&&"已拉黑".contentEquals(followButton.getText())?"移出黑名单":"加入黑名单";
+        String label="已拉黑".contentEquals(followButton.getText())?"移出黑名单":"加入黑名单";
         Panels.options(a,creator.author,new String[]{"分享","复制链接",label},-1,i->{
             if(i==0)share.run();else if(i==1)a.copy(url);
             else if(!a.account.logged)a.login(this::more);
@@ -184,7 +204,7 @@ final class CreatorPage extends Page {
     }
     @Override void countsChanged(){
         long[] counts=a.account.counts;
-        if(own()&&counts!=null)for(int i=1;i<=2;i++)if(counts[i]>=0)metrics[i].setText(number(counts[i]));
+        if(own()&&counts!=null)for(int i=1;i<=2;i++)if(metrics[i]!=null&&counts[i]>=0)metrics[i].setText(number(counts[i]));
     }
     @Override void relationChanged(long peer,int action){
         follow.relationChanged(this,peer,action);
@@ -193,11 +213,11 @@ final class CreatorPage extends Page {
         if(count<0)return;
         count=Math.max(0,count+(action==1?1:-1));
         try{profile.put("follower",count);}catch(JSONException ignored){}
-        metrics[2].setText(number(count));
+        if(metrics[2]!=null)metrics[2].setText(number(count));
     }
-    @Override void onForeground(){if(profile!=null&&!own())bindFollow();}
+    @Override void onForeground(){bindFollow();}
     @Override void accountChanged(){
-        if(followButton!=null)header();
+        bindFollow();countsChanged();
         if(updates!=null)updates.reload();
     }
     private void show(int tab){
@@ -293,11 +313,13 @@ final class CreatorPage extends Page {
     private void home(){
         int mark=stamp;
         LinearLayout video=block("视频",0),article=block("专栏",1);
+        article.setVisibility(GONE);
         request(()->Bili.uploads(mid,20),list->{
             if(mark!=stamp)return;
+            article.setVisibility(VISIBLE);
             if(list.isEmpty()){empty(video,"暂无可见视频");return;}
             Cards.grid(a,video,list.subList(0,Math.min(list.size(),4)),false,null);
-        },s->{if(mark==stamp)empty(video,s);});
+        },s->{if(mark==stamp){empty(video,s);article.setVisibility(VISIBLE);}});
         request(()->CreatorFeed.articles(mid,1),data->{
             if(mark!=stamp)return;
             JSONArray rows=data.optJSONArray("articles");

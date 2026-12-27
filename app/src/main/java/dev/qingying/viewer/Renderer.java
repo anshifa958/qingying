@@ -15,6 +15,10 @@ import org.xml.sax.SAXException;
 final class Renderer {
     static final String DEVICE="urn:schemas-upnp-org:device:MediaRenderer:1";
     static final String AV="urn:schemas-upnp-org:service:AVTransport:";
+    private static final String CONNECTION="urn:schemas-upnp-org:service:ConnectionManager:";
+    private URI infoUrl;
+    private String infoService;
+    private volatile String sink;
     static final int MAX=192*1024;
     interface Wire {Socket open() throws IOException;}
     private final Wire wire;
@@ -112,7 +116,17 @@ final class Renderer {
                     if(!endpoint(control,where.getHost()))continue;
                     String name=field(device,"friendlyName").replaceAll("[\\p{Cc}\\p{Cf}]"," ").trim();
                     if(name.isEmpty())name="电视";
-                    return new Renderer(factory,shorten(name,62),control,type);
+                    Renderer result=new Renderer(factory,shorten(name,62),control,type);
+                    for(int k=0;k<services.getLength()&&k<48;k++){
+                        Element svc=(Element)services.item(k);
+                        String nameSpace=field(svc,"serviceType"),address=field(svc,"controlURL");
+                        if(!nameSpace.matches(CONNECTION+"[1-9][0-9]?")||address.isEmpty())continue;
+                        try{
+                            URI uri=base.resolve(address);
+                            if(endpoint(uri,where.getHost())){result.infoUrl=uri;result.infoService=nameSpace;break;}
+                        }catch(IllegalArgumentException ignored){}
+                    }
+                    return result;
                 }catch(IllegalArgumentException ignored){}
             }
         }
@@ -128,9 +142,28 @@ final class Renderer {
             .replace("\"","&quot;").replace("'","&apos;");
     }
     private Element soap(String name,String content)throws IOException{
+        return soap(control,service,name,"<InstanceID>0</InstanceID>"+content);
+    }
+    // Sink declarations are often incomplete. Use them for tie-breaking, never to exclude a tier.
+    void readCapabilities(){
+        if(sink!=null||infoUrl==null)return;
+        try{sink=parameter(soap(infoUrl,infoService,"GetProtocolInfo",""),"Sink").toLowerCase(Locale.ROOT);}
+        catch(IOException|RuntimeException unavailable){sink="";}
+    }
+    boolean advertises(String codec){
+        String info=sink;
+        if(info==null)return false;
+        return switch(codec){
+            case "avc"->info.contains("avc")||info.contains("h264")||info.contains("h.264");
+            case "hevc"->info.contains("hevc")||info.contains("hvc1")||info.contains("hev1")||info.contains("h265")||info.contains("h.265");
+            case "av1"->info.contains("av01")||info.contains("av1");
+            default->false;
+        };
+    }
+    private Element soap(URI control,String service,String name,String content)throws IOException{
         String request="<?xml version=\"1.0\" encoding=\"utf-8\"?>"+
             "<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\" s:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\">"+
-            "<s:Body><u:"+name+" xmlns:u=\""+service+"\"><InstanceID>0</InstanceID>"+content+"</u:"+name+"></s:Body></s:Envelope>";
+            "<s:Body><u:"+name+" xmlns:u=\""+service+"\">"+content+"</u:"+name+"></s:Body></s:Envelope>";
         String raw=send(wire,control,service+"#"+name,request.getBytes(StandardCharsets.UTF_8),permitted);
         if(raw.isEmpty()&&!name.startsWith("Get"))return null;
         Element out=xml(raw).getDocumentElement();
@@ -142,10 +175,13 @@ final class Renderer {
         return (Element)replies.item(0);
     }
     static boolean castable(String url,boolean episode){
-        return PlaybackPolicy.trustedMedia(url,episode);
+        return PlaybackPolicy.trustedCastMedia(url,episode);
     }
     void open(String url,String title,String mime)throws IOException{
         if(!castable(url,true)||!"video/mp4".equals(mime))throw new IOException("Media");
+        sendMedia(url,title,mime);
+    }
+    private void sendMedia(String url,String title,String mime)throws IOException{
         String data="<DIDL-Lite xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" "+
             "xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\"><item id=\"1\" parentID=\"0\" restricted=\"1\"><dc:title>"+
             escape(shorten(title,180))+"</dc:title><upnp:class>object.item.videoItem</upnp:class>"+
@@ -182,18 +218,21 @@ final class Renderer {
         return value.getTextContent().trim();
     }
     /** Missing TrackURI still allows controls, but is never evidence of which video was watched. */
-    Position inspect(String expectedUrl)throws IOException{
+    Position inspect(String expectedUrl)throws IOException{return inspect(expectedUrl,null);}
+    private Position inspect(String expectedUrl,CastRelay relay)throws IOException{
         Element reply=soap("GetPositionInfo","");
         String track=parameter(reply,"TrackURI");
         boolean known=expectedUrl!=null&&!track.isEmpty()&&!"NOT_IMPLEMENTED".equalsIgnoreCase(track);
-        if(known&&!track.equals(expectedUrl))return Position.OTHER;
+        if(known&&!track.equals(expectedUrl)&&(relay==null||!relay.owns(track)))return Position.OTHER;
         return new Position(seconds(parameter(reply,"RelTime")),known);
     }
     String state()throws IOException{return parameter(soap("GetTransportInfo",""),"CurrentTransportState");}
 
+    enum Change { SKIPPED, RESUMED, SEEK_FAILED }
     /** Used on one serialized command queue. A takeover permanently closes this sender's controls. */
     final class Control {
-        private final String url;
+        private String url;
+        private CastRelay relay;
         private final Renderer guarded;
         private volatile boolean taken,matched;
         private boolean opened,started,finished;
@@ -206,11 +245,22 @@ final class Renderer {
         void open(String title)throws IOException{
             guarded.open(url,title,"video/mp4");opened=true;
         }
+        /** Only a running server for this exact receiver can supply a LAN URI. */
+        void select(String direct,String title,CastRelay next)throws IOException{
+            if(opened)checkTrack();
+            if(next==null)guarded.open(direct,title,"video/mp4");
+            else{
+                if(!next.serves(host))throw new IOException("Inactive cast session");
+                guarded.sendMedia(next.url(),title,next.mime());
+            }
+            relay=next;url=next==null?direct:next.url();opened=true;started=matched=false;
+        }
+        boolean using(CastRelay candidate){return relay==candidate;}
         Position position()throws IOException{
             if(taken)return Position.OTHER;
             if(!opened)throw new IOException("No current track");
             try{
-                Position sample=guarded.inspect(url);
+                Position sample=guarded.inspect(url,relay);
                 if(sample==Position.OTHER)taken=true;
                 matched=sample.matches;
                 return sample;
@@ -223,12 +273,33 @@ final class Renderer {
         void play()throws IOException{checkTrack();guarded.play();started=true;}
         void pause()throws IOException{checkTrack();guarded.pause();}
         void seek(int seconds)throws IOException{checkTrack();guarded.seek(seconds);}
+        /** Never reopen on a missing URI, a remote pause/seek, or after a page change.
+         * Only the selected TV reads the video. Do not issue a Stop between addresses. */
+        Change replace(String next,String title,int at,BooleanSupplier stillWanted)throws IOException{
+            if(!started||taken||finished||next.equals(url)||!stillWanted.getAsBoolean())return Change.SKIPPED;
+            if(!CastRecovery.playing(state()))return Change.SKIPPED;
+            Position last=position();
+            if(!last.matches||last.seconds!=at||at<0||!stillWanted.getAsBoolean())return Change.SKIPPED;
+            Renderer replacement=new Renderer(wire,name,control,service,
+                ()->guarded.permitted.getAsBoolean()&&stillWanted.getAsBoolean());
+            replacement.open(next,title,"video/mp4");
+            url=next;matched=false;started=false;
+            if(!position().matches)throw new IOException("Unconfirmed TV track");
+            guarded.play();started=true;
+            if(at>0){
+                try{
+                    if(!position().matches)return Change.SEEK_FAILED;
+                    guarded.seek(at);
+                }catch(IOException unavailable){return Change.SEEK_FAILED;}
+            }
+            return Change.RESUMED;
+        }
         /** Cleanup is queued after cancellation, before any replacement connection. */
         void stop(){
             if(finished||taken||!opened)return;
             finished=true;
             try{
-                Position last=Renderer.this.inspect(url);
+                Position last=Renderer.this.inspect(url,relay);
                 if(last==Position.OTHER)taken=true;
                 else if(started||last.matches)Renderer.this.stop();
             }catch(IOException|RuntimeException ignored){}
@@ -313,8 +384,9 @@ final class Renderer {
         if(body!=null)headers+="Content-Type: text/xml; charset=\"utf-8\"\r\nSOAPAction: \""+action+
             "\"\r\nContent-Length: "+body.length+"\r\n";
         try(Socket socket=factory.open()){
-            socket.setSoTimeout(body==null?1700:3300);
-            socket.connect(new InetSocketAddress(peer,port),1500);
+            boolean optional=action!=null&&action.endsWith("#GetProtocolInfo");
+            socket.setSoTimeout(optional?450:body==null?1700:3300);
+            socket.connect(new InetSocketAddress(peer,port),optional?350:1500);
             OutputStream out=socket.getOutputStream();
             // A dialog dismissal, account switch or player release can race a slow socket connection.
             if(!permitted.getAsBoolean())throw new InterruptedIOException("Cast cancelled");
@@ -322,7 +394,7 @@ final class Renderer {
             if(body!=null)out.write(body);
             out.flush();
             // A read timeout on its own can be repeatedly reset by a slowly delivered response.
-            long deadline=System.nanoTime()+(body==null?2000L:4400L)*1000000L;
+            long deadline=System.nanoTime()+(optional?500L:body==null?2000L:4400L)*1000000L;
             InputStream bounded=new FilterInputStream(socket.getInputStream()){
                 @Override public int read(byte[] b,int off,int len)throws IOException{
                     long left=deadline-System.nanoTime();

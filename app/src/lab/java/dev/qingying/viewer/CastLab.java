@@ -2,12 +2,23 @@ package dev.qingying.viewer;
 
 import org.json.*;
 
-/** Synthetic TV and MP4 replies. Never invokes resolve(), the network or an account. */
+/** Synthetic TV and MP4 replies. No network or account access. */
 final class CastLab {
     private static final String VIDEO="https://fixture.bilivideo.com/demo.mp4?x=a%2Bb&y=%3D";
     private static final String EPISODE="https://upos-test.solseed.cn/demo.mp4?x=1%2F2&y=3";
     private final Lab lab;
     CastLab(Lab lab){this.lab=lab;}
+
+    // Can run these Android JSON and XML checks without installing the lab or opening an Activity.
+    public static void main(String[] args)throws Exception{
+        if(android.os.Looper.getMainLooper()==null)android.os.Looper.prepareMainLooper();
+        Lab lab=new Lab();
+        new PlaybackLab(lab).manifests();
+        HistoryLab.liveHistory(lab);
+        new CastLab(lab).verify();
+        new CastControlLab(lab).verify();
+        System.out.println("PASS "+lab.assertions+" Android playback, TV routing and controller checks");
+    }
 
     private static Clip clip(boolean episode){
         Clip c=new Clip();c.cid=44000000001L;c.aid=33000000002L;c.episodeId=episode?55000000003L:0;
@@ -36,19 +47,43 @@ final class CastLab {
             try{CastSource.request(invalid,64);throw new AssertionError("Cast request missing identifiers");}
             catch(IllegalArgumentException ok){lab.check(true,"Invalid TV request rejected locally");}
         }
-        JSONObject incompatible=new JSONObject().put("code",-400);
-        lab.check(CastSource.canFallback(incompatible),"Only an unsupported request can use a compatible MP4");
-        lab.check(CastSource.canFallback(incompatible.put("data",JSONObject.NULL)),"Null payload is absent");
-        for(int code:new int[]{0,-101,-403,-412,-10403,6002003})
-            lab.check(!CastSource.canFallback(new JSONObject().put("code",code)),"No fallback on success or denial");
-        for(String key:new String[]{"data","result"})
-            lab.check(!CastSource.canFallback(new JSONObject().put("code",-400).put(key,mp4(VIDEO))),"TV response already has a payload");
-        for(String key:new String[]{"is_preview","is_drm","no_projection","no_cast","error_code","v_voucher"}){
-            JSONObject denied=new JSONObject().put("code",-400).put(key,1);
-            lab.check(!CastSource.canFallback(denied),"No alternate format on "+key);
+    }
+    private void relay(Clip c,CastSource.TvRequest reply,String why)throws Exception{
+        int[] calls={0};
+        CastSource result=CastSource.lookup(c,80,c.duration,false,()->{calls[0]++;return reply.read();});
+        lab.check(calls[0]==1&&!result.direct()&&result.url.isEmpty()&&result.qn==0&&result.duration==c.duration,
+            "Use independent phone stream on "+why);
+    }
+    private void routing(boolean episode)throws Exception{
+        Clip c=clip(episode);
+        String url=episode?EPISODE:VIDEO;
+        JSONObject good=new JSONObject().put("code",0).put("data",mp4(url));
+        lab.check(CastSource.lookup(c,80,c.duration,false,()->good).url.equals(url),"Valid direct source retained");
+        for(int code:new int[]{-400,-404,-101,-403,-412,-10403,6002000,6002003}){
+            relay(c,()->new JSONObject().put("code",code),"TV response "+code);
+            relay(c,()->new JSONObject().put("code",code).put("data",mp4(url)),"invalid status with URL "+code);
         }
-        incompatible.put("rights",new JSONObject().put("allow_cast",false));
-        lab.check(!CastSource.canFallback(incompatible),"TV rights take precedence over -400");
+        for(String key:new String[]{"is_preview","is_drm","no_projection","no_cast","error_code","v_voucher"}){
+            relay(c,()->new JSONObject(good.toString()).put(key,1),"TV root "+key);
+            relay(c,()->new JSONObject().put("code",0).put("data",mp4(url).put(key,1)),"TV data "+key);
+        }
+        relay(c,JSONObject::new,"missing status");
+        relay(c,()->new JSONObject().put("code",0).put("data",JSONObject.NULL),"missing data");
+        relay(c,()->new JSONObject().put("code",0).put("data",mp4("")),"empty URL");
+        relay(c,()->new JSONObject().put("code",0).put("data",mp4("https://fixture.invalid/file.mp4")),"untrusted URL");
+        relay(c,()->new JSONObject().put("code",0).put("data",mp4(url).put("quality",0)),"missing quality");
+        relay(c,()->new JSONObject().put("code",0).put("data",mp4(url).put("timelength",30000)),"preview duration");
+        relay(c,()->{throw new java.net.SocketTimeoutException();},"timeout");
+        relay(c,()->{throw new java.io.IOException();},"connection failure");
+        relay(c,()->{throw new JSONException("invalid");},"malformed response");
+        CastSource.TvRequest skip=()->{throw new AssertionError("Unexpected TV lookup");};
+        lab.check(!CastSource.lookup(c,80,c.duration,true,skip).direct(),"Phone-only route skips TV endpoint");
+        try{
+            CastSource.lookup(c,80,c.duration,false,()->{throw new InterruptedException();});
+            throw new AssertionError("Cancelled selection was forwarded");
+        }catch(InterruptedException expected){lab.check(true,"Cancellation respected");}
+        c.noCast=true;
+        lab.check(!CastSource.lookup(c,80,c.duration,false,skip).direct(),"No direct URL when TV feature is unavailable");
     }
     private void manifests(boolean episode)throws Exception{
         Clip c=clip(episode);String url=episode?EPISODE:VIDEO;
@@ -93,10 +128,26 @@ final class CastLab {
         }
         c.noCast=true;
         reject(Clip.decode(c.encode()),complete,"clip restriction preserved on restore");
+        CastSource fallback=CastSource.prepare(c,80,c.duration,false);
+        lab.check(!fallback.direct()&&fallback.duration==c.duration,"Direct denial leaves the phone source independent");
+        lab.check(!CastSource.unplayable(new JSONObject().put("no_cast",1)),"No direct cast is not a phone playback error");
+        for(String key:new String[]{"is_drm","is_preview","error_code"}){
+            JSONObject rights=new JSONObject().put(key,1);
+            lab.check(CastSource.unplayable(rights)&&CastSource.unplayable(new JSONObject().put("rights",rights)),
+                "Do not relay unavailable phone content: "+key);
+        }
     }
     private void addresses()throws Exception{
         Clip c=clip(false);
-        for(String invalid:new String[]{"","http://fixture.bilivideo.com/file.mp4","https://fixture.invalid/file.mp4",
+        String http=VIDEO.replace("https:","http:");
+        JSONObject original=mp4(http);
+        lab.check(CastSource.parse(c,original,80,c.duration).url.equals(http),"Preserve TV HTTP address");
+        String spare=VIDEO.replace("fixture.","spare.");
+        part(original).put("backupUrl",new JSONArray().put(spare).put(spare));
+        CastSource cast=CastSource.parse(c,original,80,c.duration);
+        lab.check(cast.url.equals(http)&&cast.urls.size()==2&&cast.urls.get(1).equals(spare)&&cast.qn==64,
+            "Keep mixed-scheme backup and original CDN order");
+        for(String invalid:new String[]{"","http://fixture.bilivideo.com:0/file.mp4","https://fixture.invalid/file.mp4",
             "https://dummy@fixture.bilivideo.com/file.mp4",VIDEO+"#fragment",VIDEO+"&access_key=x",
             VIDEO+"&mobile_access_key=x",VIDEO+"&sEssDaTa=x",VIDEO+"&bili_jct=x",VIDEO+"&DedeUserID=x",
             VIDEO+"&%61ccess_key=x",VIDEO+";SESSDATA=x","https://fixture.bilivideo.com/clip.mp4?%44edeUserID=x"}){
@@ -106,7 +157,7 @@ final class CastLab {
         }
     }
     void verify(){
-        try{requests();manifests(false);manifests(true);addresses();}
+        try{requests();routing(false);routing(true);manifests(false);manifests(true);addresses();}
         catch(Exception error){throw new AssertionError(error);}
     }
 }

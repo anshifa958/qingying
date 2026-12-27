@@ -139,6 +139,7 @@ final class HomePanel extends FrameLayout{
             if(!old.started||lane.index==RECOMMEND&&source!=previous.source)continue;
             if(old.records.isEmpty()&&(old.shows==null||old.shows.first==null))continue;
             lane.records.addAll(old.records);lane.info=old.info;
+            lane.previousStart=old.previousStart;lane.previousEnd=old.previousEnd;
             if(lane.liveHeader!=null)lane.liveHeader.copyFrom(old.liveHeader);
             lane.started=true;lane.page=old.page;lane.finished=old.finished;lane.failedRefresh=old.failedRefresh;
             if(lane.shows!=null)lane.shows.copyFrom(old.shows);else lane.draw();
@@ -268,8 +269,11 @@ final class HomePanel extends FrameLayout{
         top.setTranslationY(-offset);bar.setTranslationY(-offset);
     }
     void showSearch(){offset(0);}
-    void reload(){
-        showSearch();Lane p=pages[deck.active];p.scroll.scrollTo(0,0);
+    void reload(){reload(false);}
+    private void reload(boolean fromMarker){
+        Lane p=pages[deck.active];
+        int y=fromMarker?ux(105):0;
+        p.scroll.scrollTo(0,y);offset(y);
         if(!p.loading||p.spinner==null)p.load(true);
     }
     final class Lane{
@@ -280,6 +284,7 @@ final class HomePanel extends FrameLayout{
         final HomeShows shows;
         final LiveHeader liveHeader;
         final List<Clip> records=new ArrayList<>();
+        int previousStart,previousEnd;
         boolean started,loading,finished;
         int page,pendingY;
         void restoreScroll(int y){
@@ -302,6 +307,7 @@ final class HomePanel extends FrameLayout{
         }
         void clear(){
             cancel();task=null;started=finished=failedRefresh=false;page=pendingY=0;info="";
+            previousStart=previousEnd=0;
             scroll.smoothScrollBy(0,0);scroll.scrollTo(0,0);
             if(shows!=null)shows.clear();
             if(liveHeader!=null)liveHeader.clear();
@@ -317,7 +323,7 @@ final class HomePanel extends FrameLayout{
             shows=i==ANIMATION||i==CINEMA?new HomeShows(HomePanel.this,this,fetchChannel):null;
             scroll=new PullScroll(a);scroll.setFillViewport(false);
             scroll.setBackgroundColor(i==RECOMMEND||i==LIVE?back:paper);
-            content=col(a);items=col(a);tail=col(a);rows=new FeedRows(a,scroll,this::draw);
+            content=col(a);items=col(a);tail=col(a);rows=new FeedRows(a,scroll,this::draw,()->reload(true));
             content.addView(space(a),lin(M,ux(105)));scroll.setup(content,1,()->{if(index==deck.active)reload();});
             scroll.indicator=this::pull;
             liveHeader=i==LIVE?new LiveHeader(owner):null;
@@ -351,7 +357,9 @@ final class HomePanel extends FrameLayout{
             loading=true;info="";tail.removeAllViews();tail.addView(busy(a),lin(M,dp(70)));
             if(refresh&&records.isEmpty())skeleton();
             else if(refresh)showSpinner();
-            fetch(refresh,pg,0,++generation);
+            Set<String> skip=new HashSet<>();
+            if(index==RECOMMEND)for(Clip c:a.lib.list(Library.SKIP))skip.add(c.key());
+            fetch(refresh,pg,new FeedBatch<>(index==RECOMMEND,refresh,records,Clip::key,c->hidden(c,skip)),++generation);
             if(refresh&&liveHeader!=null)liveHeader.load();
         }
         boolean hidden(Clip c,Set<String> skip){
@@ -361,44 +369,40 @@ final class HomePanel extends FrameLayout{
             return skip.contains(c.key())||a.lib.feedback("mid",Long.toString(c.mid))
                 ||!c.zone.isEmpty()&&a.lib.feedback("zone",c.zone);
         }
-        void fetch(boolean refresh,int pg,int retry,int stamp){
+        void fetch(boolean refresh,int pg,FeedBatch<Clip> batch,int stamp){
             FeedSource requested=source;
             String account=ownerId;
             task=owner.request(()->index==LIVE?Bili.live(pg):index==RECOMMEND?fetchFeed.load(requested,pg):Bili.popular(pg),list->{
                 if(stale(stamp,requested,account))return;
-                Set<String> seen=new HashSet<>(),skip=new HashSet<>();
-                for(Clip c:a.lib.list(Library.SKIP))skip.add(c.key());
-                if(!refresh||index==1)for(Clip c:records)seen.add(c.key());
-                ArrayList<Clip> fresh=new ArrayList<>();
-                // Filter at display time. Undoing a dislike must not depend on another request.
-                boolean visible=false;
-                for(Clip c:list)if(seen.add(c.key())){
-                    fresh.add(c);if(!visible&&!hidden(c,skip))visible=true;
+                if(batch.collect(pg,list)){
+                    fetch(refresh,FeedSource.next(pg),batch,stamp);return;
                 }
-                if(index==RECOMMEND&&!visible&&retry<2){
-                    fetch(refresh,FeedSource.next(pg),retry+1,stamp);return;
-                }
-                loading=false;hideSpinner();
-                if(visible){
-                    if(refresh)records.clear();
-                    records.addAll(fresh);
-                    page=pg;
-                    String cursor=index==RECOMMEND&&requested==FeedSource.WEB?requested.cursor(account):null;
-                    a.lib.saveFeed(cache(),records,cursor,FeedSource.next(pg));
-                    finished=list.isEmpty();
-                }else{
-                    page=pg;finished=index!=RECOMMEND;
-                    if(index==RECOMMEND&&requested==FeedSource.WEB)
-                        a.lib.p.edit().putInt(requested.cursor(account),FeedSource.next(pg)).apply();
-                    if(refresh){failedRefresh=true;info=records.isEmpty()?"暂时没有内容":"暂时没有新内容";}
-                    else if(index==1){failedRefresh=false;info="暂时没有新内容";}
-                }
-                draw();
+                publish(refresh,batch);
             },message->{
                 if(stale(stamp,requested,account))return;
+                if(batch.hasContent()){publish(refresh,batch);return;}
                 loading=false;hideSpinner();failedRefresh=refresh;
                 info=index==RECOMMEND?requested.label+" · "+message:message;draw();
             });
+        }
+        private void publish(boolean refresh,FeedBatch<Clip> batch){
+            loading=false;hideSpinner();
+            page=batch.lastPage;
+            String cursor=index==RECOMMEND&&source==FeedSource.WEB?source.cursor(ownerId):null;
+            failedRefresh=refresh&&!batch.hasContent();
+            finished=index!=RECOMMEND&&!batch.hasContent();
+            if(batch.hasContent()){
+                batch.applyTo(records);
+                if(index==RECOMMEND&&refresh){
+                    previousStart=batch.addedCount();
+                    previousEnd=records.size();
+                }
+                a.lib.saveFeed(cache(),records,cursor,FeedSource.next(page));
+            }else{
+                if(cursor!=null)a.lib.p.edit().putInt(cursor,FeedSource.next(page)).apply();
+                if(refresh||index==RECOMMEND)info=records.isEmpty()?"暂时没有内容":"暂时没有新内容";
+            }
+            draw();
         }
         private boolean stale(int stamp,FeedSource requested,String account){
             return stamp!=generation||!account.equals(ownerId)||(index==RECOMMEND&&requested!=source);
@@ -408,7 +412,7 @@ final class HomePanel extends FrameLayout{
             if(spinner!=null)return;
             spinner=busy(a);spinner.setBackground(round(surface,22));spinner.setElevation(dp(3));
             spinner.setContentDescription("正在刷新");
-            HomePanel.this.addView(spinner,pos(dp(40),dp(40),TOP|CENTER_HORIZONTAL,0,ux(172)));
+            HomePanel.this.addView(spinner,pos(dp(40),dp(40),TOP|CENTER_HORIZONTAL,0,ux(172)-offset));
         }
         void pull(float fraction){
             if(index!=deck.active||loading)return;
@@ -450,7 +454,13 @@ final class HomePanel extends FrameLayout{
             tail.removeAllViews();
             List<Clip> showing=new ArrayList<>();Set<String> skip=new HashSet<>();
             for(Clip c:a.lib.list(Library.SKIP))skip.add(c.key());
-            for(Clip c:records)if(!hidden(c,skip))showing.add(c);
+            int marker=-1;
+            for(int i=0;i<records.size();i++){
+                Clip c=records.get(i);
+                if(hidden(c,skip))continue;
+                if(marker<0&&i>=previousStart&&i<previousEnd)marker=showing.size();
+                showing.add(c);
+            }
             if(showing.isEmpty()){
                 rows.removeAllViews();items.removeAllViews();
                 items.addView(state(a,info.isEmpty()?"这里暂时没有内容":info,"再试一次",()->load(true)),lin(M,dp(278)));
@@ -464,7 +474,7 @@ final class HomePanel extends FrameLayout{
                 TextView msg=label(a,info+" · 点击重试",12.5f,sub);click(msg,()->load(true));items.addView(msg,0,lin(M,dp(44)));
             }
             if(rows.getParent()!=items)items.addView(rows,lin(M,W));
-            rows.bind(showing,index,single);
+            rows.bind(showing,index,single,marker);
             TextView t=label(a,!info.isEmpty()&&!failedRefresh?info+" · 点按重试":finished?"没有更多了 · 点按刷新":"加载更多",13,muted);click(t,()->{if(finished)reload();else load(false);});tail.addView(t,lin(M,dp(53)));
             int stamp=generation;
             if(lastScroll>0)scroll.post(()->{if(stamp==generation&&scroll.getScrollY()==0)scroll.scrollTo(0,lastScroll);});

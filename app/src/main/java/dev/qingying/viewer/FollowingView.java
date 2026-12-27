@@ -111,9 +111,12 @@ final class FollowingView extends LinearLayout {
         busy=true;tail.setText(initial?"正在刷新…":"正在加载…");
         if(initial&&cards.getChildCount()==0)cards.addView(Ui.busy(a),lin(M,dp(220)));
         int stamp=serial,page=initial?1:batch;String offset=initial?"":cursor;
-        String url="/x/polymer/web-dynamic/v1/feed/"+(creator==0?"all?type="+type:"space?host_mid="+creator)
+        long mid=creator;
+        String url="/x/polymer/web-dynamic/v1/feed/all?type="+type
             +"&timezone_offset=-480&features=itemOpusStyle&page="+page+"&offset="+Uri.encode(offset);
-        task=owner.request(()->Bili.get(url).getJSONObject("data"),d->{
+        task=owner.request(()->(mid==0?Bili.get(url):Bili.webGet("/x/polymer/web-dynamic/v1/feed/space",
+            "host_mid",""+mid,"timezone_offset","-480","features","itemOpusStyle","page",""+page,
+            "offset",offset,"web_location","333.1387")).getJSONObject("data"),d->{
             if(stamp!=serial)return;
             if(initial){cards.removeAllViews();ids.clear();}
             JSONArray list=d.optJSONArray("items");int count=ids.size();

@@ -8,7 +8,7 @@ import java.lang.ref.WeakReference;
 import java.util.*;
 import static dev.qingying.viewer.Ui.*;
 
-/** Only visible recommendations ask for a missing video orientation. No cover-ratio guesses. */
+/** Use feed dimensions first. Only visible cards with incomplete metadata need a lookup. */
 final class CardByline extends LinearLayout implements ViewTreeObserver.OnPreDrawListener {
     private static final LruCache<String,Integer> known=new LruCache<>(768);
     private static final Map<String,ArrayList<WeakReference<CardByline>>> waiting=new LinkedHashMap<>();
@@ -17,6 +17,7 @@ final class CardByline extends LinearLayout implements ViewTreeObserver.OnPreDra
     private final String id;
     private final Rect bounds=new Rect();
     private boolean requested;
+    private final ViewTreeObserver.OnScrollChangedListener deferredBadge=this::paintOffscreen;
     CardByline(MainActivity a,Clip v){
         super(a);clip=v;id=v.bv+"."+v.cid;
         setOrientation(HORIZONTAL);setGravity(Gravity.CENTER_VERTICAL);
@@ -43,10 +44,26 @@ final class CardByline extends LinearLayout implements ViewTreeObserver.OnPreDra
         if(clip.orientation==0&&!requested&&!clip.bv.isEmpty()&&clip.kind.equals("video"))getViewTreeObserver().addOnPreDrawListener(this);
     }
     @Override protected void onDetachedFromWindow(){
-        if(getViewTreeObserver().isAlive())getViewTreeObserver().removeOnPreDrawListener(this);
+        if(getViewTreeObserver().isAlive()){
+            getViewTreeObserver().removeOnPreDrawListener(this);
+            getViewTreeObserver().removeOnScrollChangedListener(deferredBadge);
+        }
         super.onDetachedFromWindow();
     }
     private boolean exposed(){return isAttachedToWindow()&&isShown()&&getWidth()>0&&getGlobalVisibleRect(bounds);}
+    private void resolved(int direction){
+        clip.orientation=direction;
+        if(direction!=2)return; // A landscape result never changes the text.
+        // A late portrait tag can widen the likes label and displace the author. Apply it
+        // offscreen or on the next bind, never while the user is reading this byline.
+        if(exposed())getViewTreeObserver().addOnScrollChangedListener(deferredBadge);
+        else paint();
+    }
+    private void paintOffscreen(){
+        if(exposed())return;
+        getViewTreeObserver().removeOnScrollChangedListener(deferredBadge);
+        paint();
+    }
     @Override public boolean onPreDraw(){
         if(!exposed()||requested)return true;
         requested=true;getViewTreeObserver().removeOnPreDrawListener(this);
@@ -54,7 +71,7 @@ final class CardByline extends LinearLayout implements ViewTreeObserver.OnPreDra
             if(!isAttachedToWindow())return;
             if(!exposed()){listenAgain();return;}
             Integer n=known.get(id);
-            if(n!=null){if(n>0){clip.orientation=n;paint();}return;}
+            if(n!=null){resolved(n);return;}
             waiting.computeIfAbsent(id,k->new ArrayList<>()).add(new WeakReference<>(this));pump();
         },220);
         return true;
@@ -89,7 +106,7 @@ final class CardByline extends LinearLayout implements ViewTreeObserver.OnPreDra
         ArrayList<WeakReference<CardByline>> pending=waiting.remove(key);
         if(pending!=null&&n>0)for(WeakReference<CardByline> ref:pending){
             CardByline v=ref.get();
-            if(v!=null&&v.isAttachedToWindow()){v.clip.orientation=n;v.paint();}
+            if(v!=null&&v.isAttachedToWindow())v.resolved(n);
         }
         Bili.MAIN.postDelayed(CardByline::pump,180);
     }

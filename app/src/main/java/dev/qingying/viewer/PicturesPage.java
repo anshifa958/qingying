@@ -20,9 +20,8 @@ final class PicturesPage extends Page {
     private final View progress;
     private final GestureDetector detector;
     private final int slop;
-    private ImageView active,adjacent;
-    private Future<?> request,preview;
-    private int index,token,other=-1,pointer=-1,axis;
+    private Picture active,adjacent;
+    private int index,pointer=-1,axis,pendingStep;
     private boolean movingPinch,settling;
     private float x,y,dx,dy,baseX,baseY,zoom=1,tx,ty;
     private float lastFocusX,lastFocusY,lastSpan;
@@ -38,12 +37,16 @@ final class PicturesPage extends Page {
         if(urls.isEmpty())throw new IllegalArgumentException("Empty gallery");
         setBackgroundColor(Color.BLACK);setFocusableInTouchMode(true);
         slop=ViewConfiguration.get(a).getScaledTouchSlop();
-        active=image();adjacent=image();
+        active=new Picture();adjacent=new Picture();
         addView(adjacent,box(M,M));addView(active,box(M,M));adjacent.setVisibility(INVISIBLE);
         progress=busy(a);addView(progress,pos(dp(46),dp(46),CENTER,0,0));
         retry=label(a,"图片暂时无法显示，点按重试",14,WHITE);
         retry.setBackground(round(0xb5323237,9));pad(retry,12,0,12,0);
-        click(retry,()->show(index,false));addView(retry,pos(W,dp(48),CENTER,0,0));
+        click(retry,()->{
+            if(pendingStep==0)show(index,false);
+            else move(pendingStep);
+        });
+        addView(retry,pos(W,dp(48),CENTER,0,0));
         FrameLayout top=new FrameLayout(a);top.setBackground(new android.graphics.drawable.GradientDrawable(
             android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,new int[]{0xb0000000,0}));
         top.addView(button(a,"close",WHITE,20,"关闭图片",a::pop),pos(dp(52),dp(48),LEFT|TOP,dp(8),dp(8)));
@@ -82,43 +85,55 @@ final class PicturesPage extends Page {
         }
         lastSpan=span;lastFocusX=focusX;lastFocusY=focusY;
     }
-    private ImageView image(){
-        ImageView view=new ImageView(a);view.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        view.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);return view;
+    // A request belongs to the image view, so a slide can promote it without restarting the download.
+    private final class Picture extends ImageView {
+        private Future<?> job;
+        private int position=-1,version;
+        Picture(){
+            super(PicturesPage.this.a);setScaleType(ScaleType.FIT_CENTER);
+            setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        }
+        void load(int i){
+            if(position==i&&(job!=null||getDrawable()!=null))return;
+            if(job!=null)job.cancel(true);
+            position=i;int id=++version;
+            String src=urls.get(i);
+            Bitmap preview=Photos.cached(Clip.norm(src));
+            if(preview!=null)setImageBitmap(preview);else setImageDrawable(null);
+            job=request(()->source.read(src),bitmap->loaded(id,bitmap),why->loaded(id,null));
+        }
+        private void loaded(int id,Bitmap bitmap){
+            if(id!=version)return;
+            job=null;
+            if(bitmap!=null)setImageBitmap(bitmap);
+            if(this==adjacent&&pendingStep!=0&&bitmap!=null)move(pendingStep);
+            else loadingState();
+        }
+    }
+    private void loadingState(){
+        Picture target=pendingStep==0?active:adjacent;
+        boolean missing=target.getDrawable()==null;
+        progress.setVisibility(missing&&target.job!=null?VISIBLE:GONE);
+        retry.setVisibility(missing&&target.job==null?VISIBLE:GONE);
     }
     private void show(int i,boolean reuse){
         if(ended)return;
-        int id=++token;index=i;
-        if(request!=null)request.cancel(true);
-        if(preview!=null)preview.cancel(true);
-        if(reuse&&other==index&&adjacent.getDrawable()!=null){
-            ImageView old=active;active=adjacent;adjacent=old;progress.setVisibility(GONE);
-        }else{
-            active.setImageDrawable(null);progress.setVisibility(VISIBLE);
-            String src=urls.get(i);
-            request=request(()->source.read(src),bitmap->{
-                if(id!=token)return;
-                progress.setVisibility(GONE);active.setImageBitmap(bitmap);
-                if(bitmap==null)retry.setVisibility(VISIBLE);
-                else if(!settling)fade(active);
-            },why->{if(id==token){progress.setVisibility(GONE);retry.setVisibility(VISIBLE);}});
-        }
-        retry.setVisibility(GONE);active.setVisibility(VISIBLE);
-        active.animate().cancel();active.setAlpha(1f);
-        adjacent.animate().cancel();adjacent.setVisibility(INVISIBLE);adjacent.setImageDrawable(null);other=-1;
+        index=i;
+        if(reuse&&adjacent.position==i){
+            Picture old=active;active=adjacent;adjacent=old;
+        }else active.load(i);
+        loadingState();
+        active.setVisibility(VISIBLE);adjacent.setVisibility(INVISIBLE);
         tx=ty=dx=dy=0;zoom=1;axis=0;settling=false;paintPicture();
         count.setText((index+1)+" / "+urls.size());count.setContentDescription("第 "+(index+1)+" 张，共 "+urls.size()+" 张");
     }
     private void neighbor(int n){
-        if(other==n)return;
-        other=n;
-        if(preview!=null)preview.cancel(true);
-        adjacent.setImageDrawable(null);adjacent.setVisibility(INVISIBLE);
-        if(n<0||n>=urls.size())return;
-        int id=token;String src=urls.get(n);
-        adjacent.setScaleX(1);adjacent.setScaleY(1);adjacent.setAlpha(1);
+        if(n<0||n>=urls.size()){adjacent.setVisibility(INVISIBLE);return;}
+        if(adjacent.position==n&&adjacent.getVisibility()==VISIBLE)return;
+        adjacent.load(n);
+        adjacent.setScaleX(1);adjacent.setScaleY(1);
+        adjacent.setImageAlpha(255);
         adjacent.setTranslationY(0);adjacent.setVisibility(VISIBLE);
-        preview=request(()->source.read(src),pic->{if(token==id&&other==n)adjacent.setImageBitmap(pic);},ignored->{});
     }
     private static float clamp(float v,float floor,float cap){return Math.min(cap,Math.max(floor,v));}
     private void confine(){
@@ -131,7 +146,7 @@ final class PicturesPage extends Page {
     }
     private void paintPicture(){
         active.setTranslationX(tx);active.setTranslationY(ty);active.setScaleX(zoom);active.setScaleY(zoom);
-        boolean buttons=zoom<1.05f&&!settling&&axis==0;
+        boolean buttons=zoom<1.05f&&!settling&&axis==0&&pendingStep==0;
         previous.setVisibility(buttons&&index>0?VISIBLE:INVISIBLE);
         next.setVisibility(buttons&&index+1<urls.size()?VISIBLE:INVISIBLE);
     }
@@ -154,19 +169,29 @@ final class PicturesPage extends Page {
             }
         });tween.start();
     }
-    private void slide(float offset){
-        int dir=offset<0?1:-1;
-        neighbor(index+dir);tx=offset;paintPicture();
+    private void slide(float offset,int dir){
+        tx=offset;paintPicture();
         adjacent.setTranslationX(tx+dir*(getWidth()+dp(9)));
     }
     private void move(int step){
         if(settling||ended)return;
         if(index+step<0||index+step>=urls.size())step=0;
-        int by=step;float from=tx,to=-step*(getWidth()+dp(9));
-        if(step!=0)neighbor(index+step);
-        transition(205,v->slide(from+(to-from)*v),()->{
+        int by=step,dir=step!=0?step:tx<0?1:-1;
+        float from=tx,to=-step*(getWidth()+dp(9));
+        if(step!=0){
+            neighbor(index+step);
+            // Outside the thumbnail grid there may be no preview. Keep this photo
+            // visible until the next one can actually slide into view.
+            if(adjacent.getDrawable()==null){
+                pendingStep=step;axis=0;tx=0;adjacent.setVisibility(INVISIBLE);
+                paintPicture();loadingState();return;
+            }
+            pendingStep=0;progress.setVisibility(GONE);retry.setVisibility(GONE);
+        }
+        axis=1;
+        transition(205,v->slide(from+(to-from)*v,dir),()->{
             if(by!=0)show(index+by,true);
-            else{axis=0;tx=0;adjacent.setVisibility(INVISIBLE);other=-1;paintPicture();}
+            else{axis=0;tx=0;adjacent.setVisibility(INVISIBLE);paintPicture();}
         });
     }
     private void resetDrag(){
@@ -183,6 +208,7 @@ final class PicturesPage extends Page {
         if(settling&&action==MotionEvent.ACTION_DOWN&&axis==0&&tween!=null){ValueAnimator prior=tween;tween=null;settling=false;prior.cancel();}
         if(ended||settling)return true;
         if(action==MotionEvent.ACTION_DOWN){
+            if(pendingStep!=0){pendingStep=0;loadingState();paintPicture();}
             axis=0;lastSpan=0;movingPinch=false;pointer=e.getPointerId(0);
             x=e.getX();y=e.getY();baseX=tx;baseY=ty;dx=dy=0;
             if(tracker!=null)tracker.recycle();
@@ -191,7 +217,7 @@ final class PicturesPage extends Page {
         if(tracker!=null)tracker.addMovement(e);
         if(action==MotionEvent.ACTION_POINTER_DOWN){
             movingPinch=true;
-            if(axis==1||axis==2){axis=0;tx=ty=0;zoom=1;adjacent.setVisibility(INVISIBLE);other=-1;paintPicture();}
+            if(axis==1||axis==2){axis=0;tx=ty=0;zoom=1;adjacent.setVisibility(INVISIBLE);paintPicture();}
         }
         if(movingPinch)fingers(e,action);
         detector.onTouchEvent(e);
@@ -202,7 +228,11 @@ final class PicturesPage extends Page {
             if(axis==0&&Math.max(Math.abs(dx),Math.abs(dy))>slop)
                 axis=zoom>1.01f?3:Math.abs(dx)>Math.abs(dy)?1:2;
             if(axis==3){tx=baseX+dx;ty=baseY+dy;confine();paintPicture();}
-            if(axis==1)slide((dx>0&&index==0||dx<0&&index+1==urls.size())?dx*.23f:dx);
+            if(axis==1){
+                int dir=dx<0?1:-1;
+                neighbor(index+dir);
+                slide(adjacent.getVisibility()==VISIBLE&&adjacent.getDrawable()!=null?dx:dx*.23f,dir);
+            }
             if(axis==2){ty=dy>0?dy:dy*.19f;zoom=1-Math.min(.24f,Math.abs(ty)/Math.max(1,getHeight()));paintPicture();}
         }else if(action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL){
             float vx=0,vy=0;
@@ -217,14 +247,14 @@ final class PicturesPage extends Page {
         return true;
     }
     @Override void onForeground(){a.systemBars(true,true);}
-    boolean transitioning(){return settling||tween!=null;}
+    boolean transitioning(){return settling||tween!=null||pendingStep!=0&&adjacent.job!=null;}
     @Override boolean back(){
         if(transitioning()&&zoom>1.01f)return true;
         if(zoom>1.01f){zoomAt(1,getWidth()*.5f,getHeight()*.5f);return true;}
         return false;
     }
     @Override void close(){
-        super.close();token++;
+        super.close();
         if(tween!=null)tween.cancel();
         if(tracker!=null){tracker.recycle();tracker=null;}
         active.setImageDrawable(null);adjacent.setImageDrawable(null);

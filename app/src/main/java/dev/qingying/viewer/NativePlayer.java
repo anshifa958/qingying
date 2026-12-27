@@ -13,6 +13,9 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.DefaultLoadControl;
+import androidx.media3.exoplayer.drm.DefaultDrmSessionManager;
+import androidx.media3.exoplayer.drm.FrameworkMediaDrm;
+import androidx.media3.exoplayer.drm.HttpMediaDrmCallback;
 import androidx.media3.exoplayer.hls.HlsMediaSource;
 import androidx.media3.exoplayer.source.*;
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy;
@@ -27,11 +30,16 @@ import static android.view.Gravity.*;
 /** A single ExoPlayer owns the timeline across gestures, quality changes, rotation and PiP. */
 @androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
 final class NativePlayer extends FrameLayout implements Player.Listener {
+    private static final int VIDEO_BUFFER_MS=16_000;
     final MainActivity a;
     final Library lib;
     final VideoPage owner;
     final ExoPlayer engine;
+    private final okhttp3.Call.Factory transport;
+    private final Streams.LiveSource liveSource;
+    private final Streams.VideoSource videoSource;
     View output;
+    private boolean secureSurface;
     PlaySequence sequence;
     PlayerOptions options;
     boolean flipped,listening,passing;
@@ -44,7 +52,8 @@ final class NativePlayer extends FrameLayout implements Player.Listener {
     final View busy;
     final TextView alert;
     private final TextView skipButton;
-    private final EpisodeSkips.Playback jumps=new EpisodeSkips.Playback();
+    final EpisodeSkips.Playback jumps=new EpisodeSkips.Playback();
+    private boolean deferredCast,liveAfterCast;
     final Runnable dismiss=this::hideControls;
     private void hideControls(){if(chromeReady())chrome.show(false);}
     boolean full,auto,comments,inPip,entered,foreground,waiting,ready,finished;
@@ -57,12 +66,19 @@ final class NativePlayer extends FrameLayout implements Player.Listener {
     Session identity;
     private Future<?> job;
     private int liveQualityRequest;
-    private long nextLiveRefresh;
+    private long nextLiveRefresh,playingSince;
     private LivePlaylist livePlaylist;
-    private LiveTransfer directLive;
-    private final Runnable liveDeadline=this::fallbackIfStalled;
+    private boolean directLive,liveAvcOnly;
+    private final HistoryRules.LiveVisit liveVisit=new HistoryRules.LiveVisit();
+    private PlaybackStall stall;
+    private PlaybackProbe probe;
+    private long lastProbeAt;
+    private okhttp3.Headers mediaHeaders;
+    private final PlaybackRoutes videoRoutes=new PlaybackRoutes(),audioRoutes=new PlaybackRoutes();
+    private boolean probeImmediately,stayHls,automaticSource;
+    private boolean backupPending;
     private boolean disposed,released,prepared,firstFrame,actualPlayback;
-    private long lastStart,firstPrepare;
+    private long firstPrepare;
     private PlaybackStart startup;
     private EarlySource early;
     private long seekStarted=-1,lastSeekMs=-1;
@@ -83,41 +99,50 @@ final class NativePlayer extends FrameLayout implements Player.Listener {
         chrome.tick(pos);
         if(engine.isPlaying()){
             actualPlayback=true;
+            // A short burst of playback between failures must not start an endless renewal loop.
+            if(renewed&&SystemClock.elapsedRealtime()-playingSince>=30000)renewed=false;
             if(pos>=1&&SystemClock.elapsedRealtime()-lastTick>=5200)checkpoint(false);
         }
         if(!listening&&!waiting&&prepared&&!live&&canDanmaku()){
             if(comments)barrage.time(engine.getCurrentPosition(),engine.isPlaying(),engine.getPlaybackParameters().speed);
             if(!local)captions.time(engine.getCurrentPosition());
         }
-        postDelayed(this,listening?1000:engine.isPlaying()?250:650);
+        long interval=listening?1000:engine.isPlaying()?250:650;
+        postDelayed(this,checkBuffering(interval));
     }};
-    NativePlayer(VideoPage page){
+    // Forward media duration only. Startup, rebuffering and local files keep their own thresholds.
+    static DefaultLoadControl loadControl(boolean live){
+        return new DefaultLoadControl.Builder().setBufferDurationsMsForStreaming(
+            live?DefaultLoadControl.DEFAULT_MIN_BUFFER_MS:VIDEO_BUFFER_MS,
+            live?DefaultLoadControl.DEFAULT_MAX_BUFFER_MS:VIDEO_BUFFER_MS,
+            live?350:DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_MS,
+            DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS).build();
+    }
+    NativePlayer(VideoPage page){this(page,request->MediaTransport.client.newCall(request),Streams::loadRoom);}
+    NativePlayer(VideoPage page,okhttp3.Call.Factory transport,Streams.LiveSource liveSource){
+        this(page,transport,liveSource,Streams::loadVideo);
+    }
+    NativePlayer(VideoPage page,okhttp3.Call.Factory transport,Streams.LiveSource liveSource,Streams.VideoSource videoSource){
         super(page.a);a=page.a;lib=page.lib;owner=page;
+        this.transport=transport;
+        this.liveSource=liveSource;
+        this.videoSource=videoSource;
         sequence=owner.queue==null?new PlaySequence():owner.queue.sequence;
         casting=new CastController(this);
         setBackgroundColor(Color.BLACK);setClipChildren(true);
         comments=!lib.yes("rememberDm")||lib.yes("dm");auto=lib.yes("autoplay");
         if(page.queue!=null&&(!page.queue.series()||page.queue.sequence.continuing))auto=true;
         rate=lib.yes("rememberSpeed")?lib.speed("speed"):1f;scaleMode=lib.number("fit");
-        if(lib.yes("texture"))output=new TextureView(a);
-        else{
-            SurfaceView surface=new SurfaceView(a);
-            if(Build.VERSION.SDK_INT>=34)surface.setSurfaceLifecycle(SurfaceView.SURFACE_LIFECYCLE_FOLLOWS_ATTACHMENT);
-            output=surface;
-        }
+        output=createOutput(false);
         addView(output,pos(M,M,CENTER,0,0));
         cover=Photos.make(a,page.clip.cover);cover.setBackgroundColor(Color.BLACK);addView(cover,box(M,M));
         androidx.media3.common.util.Log.setLogLevel(androidx.media3.common.util.Log.LOG_LEVEL_OFF);
         // Change the rate at the audio output, including samples already queued when the finger lifts.
+        boolean livePlayer="live".equals(page.clip.kind);
         DefaultRenderersFactory renderers=new DefaultRenderersFactory(a)
-            .setEnableAudioOutputPlaybackParameters(!"live".equals(page.clip.kind));
-        ExoPlayer.Builder builder=new ExoPlayer.Builder(a,renderers);
-        if("live".equals(page.clip.kind)){
-            builder.setLoadControl(new DefaultLoadControl.Builder().setBufferDurationsMsForStreaming(
-                DefaultLoadControl.DEFAULT_MIN_BUFFER_MS,DefaultLoadControl.DEFAULT_MAX_BUFFER_MS,
-                350,DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS).build());
-        }
-        engine=builder
+            .setEnableAudioOutputPlaybackParameters(!livePlayer);
+        engine=new ExoPlayer.Builder(a,renderers)
+            .setLoadControl(loadControl(livePlayer))
             .setHandleAudioBecomingNoisy(true)
             .setAudioAttributes(new AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
                 .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(),true).build();
@@ -193,7 +218,7 @@ final class NativePlayer extends FrameLayout implements Player.Listener {
         Runnable deliver;
         EarlySource(Clip hint,int quality){
             input=Clip.decode(hint.encode());this.quality=quality;
-            task=owner.request(()->Streams.resolve(input,quality),s->{result=s;dispatch();},s->{error=s;dispatch();});
+            task=owner.playbackRequest(()->Streams.resolve(input,quality),s->{result=s;dispatch();},s->{error=s;dispatch();});
         }
         void dispatch(){
             if(deliver!=null&&(result!=null||error!=null)){Runnable run=deliver;deliver=null;run.run();}
@@ -209,9 +234,11 @@ final class NativePlayer extends FrameLayout implements Player.Listener {
         early=new EarlySource(hint,Streams.setting(lib,Streams.VIDEO));
     }
     private void resetMedia(){
-        startup=null;firstPrepare=-1;directLive=null;livePlaylist=null;
-        closeOptions();casting.reset();armTimer();
-        stopPending();removeCallbacks(liveDeadline);chrome.resetTouch();generation++;
+        cancelProbe();videoRoutes.clear();audioRoutes.clear();stayHls=automaticSource=false;
+        startup=null;firstPrepare=-1;directLive=liveAvcOnly=false;livePlaylist=null;stall=null;backupPending=false;
+        closeOptions();if(!casting.changingItem())casting.reset();armTimer();
+        deferredCast=liveAfterCast=false;
+        stopPending();chrome.resetTouch();generation++;
         // stop() can invoke listeners immediately after the owner selected a different episode.
         ready=prepared=firstFrame=actualPlayback=finished=renewed=false;
         jumps.reset();skipButton.setVisibility(GONE);
@@ -262,7 +289,13 @@ final class NativePlayer extends FrameLayout implements Player.Listener {
                     &&(c.duration<=0||result.resumeMs<(c.duration-4L)*1000))seekWhenReady=result.resumeMs;
             selected=Quality.floor(target,media.videos.keySet());
             if(live&&selected<0)selected=LiveQuality.singleOption(media.videos.keySet(),media.advertised,Streams.unmeteredWifi(a));
+            if(selected<0&&casting.changingItem()){fail("下一集没有符合当前设置的播放画质",this::open);return;}
             if(selected<0){noneLower();return;}
+            if(casting.changingItem()){
+                // The new episode is for the TV. Do not start a second download in the phone player.
+                keepPlaying=requestedPlay=false;deferredCast=true;busy.setVisibility(GONE);
+                casting.itemReady();return;
+            }
             switchSource(seekWhenReady,keepPlaying);
         });
         Bili.Failure failure=s->{if(current==generation&&!disposed){if(mobile)preferMobileUntil=0;fail(s,()->openWithResume(restore));}};
@@ -276,7 +309,7 @@ final class NativePlayer extends FrameLayout implements Player.Listener {
             lookup.dispatch();
         }else{
             if(lookup!=null)lookup.task.cancel(true);
-            job=owner.request(()->mobile?Streams.mobile(input,qn):Streams.resolve(input,qn),success,failure);
+            job=owner.playbackRequest(()->mobile?Streams.mobile(input,qn):Streams.resolve(input,qn),success,failure);
         }
         // The selected cid is fixed. Wait for history only before preparing media, not before fetching it.
         if(restore!=null)a.history.afterRecent(()->{
@@ -300,86 +333,281 @@ final class NativePlayer extends FrameLayout implements Player.Listener {
             else chooseQuality(min,false);
         });
     }
-    private MediaSource file(DataSource.Factory factory,String address){
+    private View createOutput(boolean secure){
+        if(!secure&&lib.yes("texture"))return new TextureView(a);
+        SurfaceView surface=new SurfaceView(a);
+        if(secure)surface.setSecure(true);
+        if(Build.VERSION.SDK_INT>=34)surface.setSurfaceLifecycle(SurfaceView.SURFACE_LIFECYCLE_FOLLOWS_ATTACHMENT);
+        return surface;
+    }
+    private void protectOutput(boolean secure){
+        if(secureSurface==secure)return;
+        View old=output;
+        output=createOutput(secure);
+        secureSurface=secure;flipped=false;
+        addView(output,0,pos(M,M,CENTER,0,0));
+        if(output instanceof SurfaceView s)engine.setVideoSurfaceView(s);
+        else engine.setVideoTextureView((TextureView)output);
+        removeView(old);fit();
+    }
+    private MediaSource file(DataSource.Factory factory,String address,PlaybackStall.Track track){
         MediaItem item=MediaItem.fromUri(Uri.parse(address));
-        if(directLive!=null)return new ProgressiveMediaSource.Factory(factory,()->new Extractor[]{new FlvExtractor()})
+        DataSource.Factory data=track==null?factory:observe(factory,track);
+        if(media.protectedPlayback){
+            // Media3 and Android MediaDrm own license acquisition and protected decoding.
+            // Use only the license server supplied by the platform, with no account cookies.
+            MediaItem protectedItem=item.buildUpon().setDrmConfiguration(
+                new MediaItem.DrmConfiguration.Builder(C.WIDEVINE_UUID).build()).build();
+            return new ProgressiveMediaSource.Factory(data).setDrmSessionManagerProvider(ignored->
+                new DefaultDrmSessionManager.Builder()
+                    .setUuidAndExoMediaDrmProvider(C.WIDEVINE_UUID,FrameworkMediaDrm.DEFAULT_PROVIDER)
+                    .build(new HttpMediaDrmCallback(null,new OkHttpDataSource.Factory(MediaTransport.drm))))
+                .createMediaSource(protectedItem);
+        }
+        if(directLive)return new ProgressiveMediaSource.Factory(data,()->new Extractor[]{new FlvExtractor()})
             .setLoadErrorHandlingPolicy(new DefaultLoadErrorHandlingPolicy(0)).createMediaSource(item);
-        if(live)return new HlsMediaSource.Factory(factory).createMediaSource(item);
-        return new ProgressiveMediaSource.Factory(factory).createMediaSource(item);
+        // A live playlist can keep refreshing even when its media CDN has stopped responding.
+        if(live)return new HlsMediaSource.Factory(type->
+            (type==C.DATA_TYPE_MEDIA||type==C.DATA_TYPE_MEDIA_INITIALIZATION?data:factory).createDataSource())
+            .createMediaSource(item);
+        return new ProgressiveMediaSource.Factory(data).createMediaSource(item);
     }
     // Keep CDN connections across range requests, never attach the account cookie jar.
     private static final class MediaTransport {
         static final okhttp3.OkHttpClient client=new okhttp3.OkHttpClient.Builder()
             .cookieJar(okhttp3.CookieJar.NO_COOKIES).followSslRedirects(false)
             .connectTimeout(8500,TimeUnit.MILLISECONDS).readTimeout(12000,TimeUnit.MILLISECONDS).build();
+        static final okhttp3.OkHttpClient drm=client.newBuilder().followRedirects(false)
+            .addInterceptor(chain->{
+                okhttp3.HttpUrl url=chain.request().url();
+                String host=url.host();
+                if(!url.isHttps()||url.port()!=443||!url.username().isEmpty()||!url.password().isEmpty()
+                    ||!(host.endsWith(".bilibili.com")||host.equals("www.googleapis.com")
+                        ||host.equals("android.googleapis.com")||host.equals("content.googleapis.com")))
+                    throw new java.io.IOException("Unsupported DRM service");
+                return chain.proceed(chain.request());
+            }).build();
     }
+    okhttp3.OkHttpClient castTransport(){return MediaTransport.client;}
     // One listener per source, so bytes from a canceled stream cannot delay its replacement.
-    private static final class LiveTransfer implements TransferListener {
-        volatile boolean receiving;
-        @Override public void onTransferInitializing(DataSource s,DataSpec spec,boolean network){}
-        @Override public void onTransferStart(DataSource s,DataSpec spec,boolean network){}
-        @Override public void onTransferEnd(DataSource s,DataSpec spec,boolean network){}
-        @Override public void onBytesTransferred(DataSource s,DataSpec spec,boolean network,int bytes){
-            if(!receiving&&bytes>0)receiving=true;
+    private static DataSource.Factory observe(DataSource.Factory factory,PlaybackStall.Track track){
+        TransferListener listener=new TransferListener(){
+            @Override public void onTransferInitializing(DataSource s,DataSpec spec,boolean network){track.opening(spec.position);}
+            @Override public void onTransferStart(DataSource s,DataSpec spec,boolean network){}
+            @Override public void onTransferEnd(DataSource s,DataSpec spec,boolean network){track.ended();}
+            @Override public void onBytesTransferred(DataSource s,DataSpec spec,boolean network,int bytes){
+                if(bytes>0)track.received(SystemClock.elapsedRealtime(),bytes);
+            }
+        };
+        return ()->{DataSource source=factory.createDataSource();source.addTransferListener(listener);return source;};
+    }
+    private int routes(){
+        Streams.Track video=media==null?null:media.videos.get(selected);
+        if(video==null)return 0;
+        return PlaybackStall.routes(video.urls.size(),media.audios.isEmpty()?0:media.audios.get(audio).urls.size());
+    }
+    // Live window positions move as old segments expire. Only count media ahead of the playhead.
+    private long bufferedMs(){return live?engine.getTotalBufferedDuration():engine.getBufferedPosition();}
+    private void restartBufferClock(){
+        cancelProbe();lastProbeAt=0;
+        if(stall!=null)stall.restart(SystemClock.elapsedRealtime(),bufferedMs());
+    }
+    private void cancelProbe(){
+        probeImmediately=false;
+        if(probe!=null){probe.cancel();probe=null;}
+    }
+    PlaybackProbe checkCastUrl(String url){
+        // Probe a small MP4 range with no login headers. The receiver will stream it directly.
+        return new PlaybackProbe(transport,new okhttp3.Headers.Builder().build(),0,false,url,0,null,0);
+    }
+    private int availableRoute(int from){
+        Streams.Track video=media.videos.get(selected);
+        Streams.Track sound=media.audios.isEmpty()?null:media.audios.get(audio);
+        int size=routes();
+        for(int i=from;i<size;i++){
+            if(videoRoutes.allows(video.at(i))&&(sound==null||audioRoutes.allows(sound.at(i))))return i;
         }
+        return -1;
     }
-    private void fallbackIfStalled(){
-        if(disposed||directLive==null||!prepared||firstFrame||waiting||!canPlay()||identity!=Session.active)return;
-        long remaining=LiveQuality.remainingStartMs(SystemClock.elapsedRealtime()-lastStart,directLive.receiving);
-        if(remaining>0)postDelayed(liveDeadline,remaining);
-        else switchSource(0,intent(),false);
+    // The first HLS playlist can already have committed to its second CDN.
+    private void recordPlaylistWinner(){
+        if(livePlaylist==null||!livePlaylist.backupWon||mirror!=0)return;
+        cancelProbe();
+        Streams.Track video=media.videos.get(selected);
+        videoRoutes.leave(video.at(0),video.at(1));mirror=1;stayHls=true;
     }
-    private void switchSource(long ms,boolean play){switchSource(ms,play,live&&mirror==0);}
-    private void switchSource(long ms,boolean play,boolean tryDirect){
+    private PlaybackProbe probeRoute(int from,boolean audioOnly){
+        Streams.Track video=media.videos.get(selected);
+        Streams.Track sound=media.audios.isEmpty()?null:media.audios.get(audio);
+        for(int i=availableRoute(from);i>=0;i=availableRoute(i+1)){
+            String v=video.at(i),s=sound==null?null:sound.at(i);
+            if(audioOnly||!directLive&&v.equals(video.at(mirror)))v=null;
+            if(s!=null&&s.equals(sound.at(mirror)))s=null;
+            // A healthy audio backup says nothing about an unchanged, stalled video URL.
+            if(v==null&&!audioOnly&&stall.video.blockedSince(stall.activityAt()))continue;
+            if(s==null&&sound!=null&&stall.audio.blockedSince(stall.activityAt()))continue;
+            if(v!=null||s!=null)return new PlaybackProbe(transport,mediaHeaders,i,live,
+                v,stall.video.offset(),s,stall.audio.offset());
+        }
+        return null;
+    }
+    // A first frame can precede STATE_READY. Watch buffering through startup, seeks and stalls.
+    private long checkBuffering(long normalDelay){
+        if(stall==null)return normalDelay;
+        recordPlaylistWinner();
+        boolean waitingForKeyframe=(directLive||advancedLive()&&engine.getPlaybackState()==Player.STATE_READY)
+            &&!firstFrame&&!listening;
+        if((engine.getPlaybackState()!=Player.STATE_BUFFERING&&!waitingForKeyframe)||!engine.getPlayWhenReady()
+                ||!prepared||waiting||finished||identity!=Session.active||casting.active()||chrome.seeking()
+                ||engine.getPlaybackSuppressionReason()!=Player.PLAYBACK_SUPPRESSION_REASON_NONE){
+            cancelProbe();stall.reset();return normalDelay;
+        }
+        long now=SystemClock.elapsedRealtime();
+        boolean audioOnly=listening&&!media.audios.isEmpty();
+        long left=waitingForKeyframe?stall.flvFirstFrameMs(now):
+                stall.remainingMs(now,bufferedMs(),audioOnly);
+        long idle=now-stall.activityAt();
+        if(waitingForKeyframe&&left<=0&&fallbackAvc(true))return 250;
+        if(probe!=null&&stall.activityAt()>probe.started)cancelProbe();
+        // Start alongside a rebuffer. Avoid probing on every ordinary open or quick seek.
+        if(probe==null&&(probeImmediately||PlaybackStall.shouldProbe(idle,now-lastProbeAt,left))){
+            probeImmediately=false;
+            probe=probeRoute(directLive?0:mirror+1,audioOnly);
+            if(probe!=null)lastProbeAt=now;
+        }
+        if(probe!=null&&probe.finished()&&!probe.verified()&&probe.route+1<routes()){
+            PlaybackProbe next=probeRoute(probe.route+1,audioOnly);
+            if(next!=null){probe.cancel();probe=next;}
+        }
+        switch(PlaybackStall.decide(left,idle,probe)){
+            case WAIT: return left>0?Math.min(250,left):150;
+            case SWITCH: moveToRoute(probe.route);break;
+            case RENEW: routesExhausted();break;
+        }
+        return 250;
+    }
+    private long recoveryPosition(){
+        long current=engine.getCurrentPosition();
+        return firstFrame?current:Math.max(current,seekWhenReady);
+    }
+    private void moveToRoute(int next){
+        Streams.Track video=media.videos.get(selected);
+        Streams.Track sound=media.audios.isEmpty()?null:media.audios.get(audio);
+        for(int i=directLive?0:mirror;i<next;i++){
+            videoRoutes.leave(video.at(i),video.at(next));
+            if(sound!=null)audioRoutes.leave(sound.at(i),sound.at(next));
+        }
+        if(live)stayHls=true;
+        mirror=next;
+        switchSource(live?0:recoveryPosition(),true,true);
+    }
+    // A terminal player error cannot recover on the existing connection.
+    private void switchToBackup(){
+        recordPlaylistWinner();
+        int from=directLive?0:mirror+1;
+        if(probe!=null)from=probe.route+(probe.finished()&&!probe.verified()?1:0);
+        int next=availableRoute(from);
+        if(next>=0)moveToRoute(next);
+        else routesExhausted();
+    }
+    private void routesExhausted(){
+        cancelProbe();
+        if(live){
+            if(renewed){if(!fallbackAvc(requestedPlay))liveUnavailable("直播线路暂时无法播放");}
+            else requestLiveStream(selected,LiveUpdate.RECOVER);
+            return;
+        }
+        int http=httpStatus(engine.getPlayerError());
+        boolean episode=item().episodeId>0;
+        if(renewed){
+            videoUnavailable(http>0?"媒体服务返回 HTTP "+http:"视频线路暂时无法播放");
+            return;
+        }
+        boolean expired=episode&&(http==403||http==410)&&(actualPlayback||firstFrame);
+        boolean compatible=!media.protectedPlayback&&!expired&&PlaybackPolicy.compatibleFormat(episode,media.progressive,actualPlayback,http);
+        requestVideoStream(selected,compatible?VideoUpdate.COMPATIBLE:VideoUpdate.RENEW);
+    }
+    private void recoverWhenPlaying(boolean play){
+        if(!play||!canPlay()||casting.active()){
+            cancelProbe();backupPending=true;stall=null;busy.setVisibility(GONE);return;
+        }
+        switchToBackup();
+    }
+    private void resumeEngine(){
+        if(backupPending){backupPending=false;switchToBackup();}
+        else engine.play();
+    }
+    void switchSource(long ms,boolean play){switchSource(ms,play,false);}
+    private void switchSource(long ms,boolean play,boolean automatic){
         if(disposed||media==null||!media.videos.containsKey(selected))return;
-        removeCallbacks(liveDeadline);
-        String direct=tryDirect?media.liveDirect.get(selected):null;
-        directLive=direct!=null?new LiveTransfer():null;
+        if(media.protectedPlayback&&(identity==null||identity!=Session.active)){open();return;}
+        protectOutput(media.protectedPlayback);
+        cancelProbe();automaticSource=automatic;
+        int route=availableRoute(mirror);
+        if(route<0){
+            if(live)liveUnavailable("直播线路暂时无法播放");
+            else videoUnavailable("视频线路暂时无法播放");
+            return;
+        }
+        mirror=route;
+        String direct=live&&!stayHls&&!advancedLive()&&mirror==0?media.liveDirect.get(selected):null;
+        directLive=direct!=null;
         Streams.Track video=media.videos.get(selected);
         boolean webMedia=!live&&!local&&!media.progressive;
         String ref=live?"https://live.bilibili.com/":webMedia?PlaybackPolicy.WEB_ORIGIN:PlaybackPolicy.WEB_ORIGIN+"/";
         Map<String,String> headers=new HashMap<>();headers.put("Referer",ref);
         headers.put("Origin",live?"https://live.bilibili.com":PlaybackPolicy.WEB_ORIGIN);
         String client=webMedia?PlaybackPolicy.WEB_PLAYER+" QingYing/"+BuildConfig.VERSION_NAME:Bili.UA;
-        // Only race URLs belonging to this exact quality and codec. If the backup wins,
-        // the existing network-error retry should switch back to the first CDN.
-        int route=live&&mirror==1&&livePlaylist!=null&&livePlaylist.backupWon?0:mirror;
-        livePlaylist=live&&directLive==null&&mirror==0&&video.urls.size()>1
-            ?new LivePlaylist(MediaTransport.client,video.at(0),video.at(1),150):null;
+        mediaHeaders=okhttp3.Headers.of(headers).newBuilder().set("User-Agent",client).build();
+        livePlaylist=live&&!directLive&&!stayHls&&mirror==0&&video.urls.size()>1
+            ?new LivePlaylist(transport,video.at(0),video.at(1),150):null;
         DataSource.Factory factory=local?new DefaultDataSource.Factory(a):
-            new OkHttpDataSource.Factory(livePlaylist!=null?livePlaylist:MediaTransport.client)
-                .setUserAgent(client).setDefaultRequestProperties(headers).setTransferListener(directLive);
-        MediaSource source=file(factory,direct!=null?direct:video.at(route));
+            new OkHttpDataSource.Factory(livePlaylist!=null?livePlaylist:transport)
+                .setUserAgent(client).setDefaultRequestProperties(headers);
+        backupPending=false;
+        // The final route also needs a deadline, including a single-URL stream after renewal.
+        stall=local?null:new PlaybackStall();
+        MediaSource source=file(factory,direct!=null?direct:video.at(route),stall==null?null:stall.video);
         if(!media.audios.isEmpty()){
             Streams.Track sound=media.audios.get(audio);
-            source=new MergingMediaSource(true,true,source,file(factory,sound.at(mirror)));
+            source=new MergingMediaSource(true,true,source,file(factory,sound.at(mirror),stall==null?null:stall.audio));
         }
-        keepPlaying=requestedPlay=play;lastStart=SystemClock.elapsedRealtime();seekWhenReady=Math.max(0,ms);waiting=false;
-        if(firstPrepare<0)firstPrepare=lastStart;
+        keepPlaying=requestedPlay=play;seekWhenReady=Math.max(0,ms);waiting=false;
+        if(firstPrepare<0)firstPrepare=SystemClock.elapsedRealtime();
         alert.setVisibility(GONE);busy.setVisibility(VISIBLE);finished=false;
         prepared=true;ready=false;firstFrame=false;seekStarted=-1;
         if(!live&&canDanmaku())barrage.resetClock();
         engine.setMediaSource(source,live?C.TIME_UNSET:seekWhenReady);engine.setPlaybackSpeed(live?1f:rate);
         engine.setPlayWhenReady(keepPlaying&&canPlay());engine.prepare();
-        if(directLive!=null)postDelayed(liveDeadline,LiveQuality.remainingStartMs(0,false));
+        restartBufferClock();
         chrome.refresh();
-        if(!play||generation!=1||owner.plain)chrome.show(true);
+        if(!automatic&&(!play||generation!=1||owner.plain))chrome.show(true);
         keepScreen();
     }
     @Override public void onEvents(Player player,Player.Events events){if(!disposed)controls.update();}
     @Override public void onPlaybackStateChanged(int state){
         if(disposed)return;
-        if(state==Player.STATE_BUFFERING){busy.setVisibility(VISIBLE);}
+        if(state==Player.STATE_BUFFERING){
+            busy.setVisibility(VISIBLE);restartBufferClock();
+            probeImmediately=ready&&actualPlayback&&seekStarted<0;
+        }else cancelProbe();
         if(state==Player.STATE_READY){
+            recordPlaylistWinner();
             ready=true;busy.setVisibility(GONE);
+            owner.playbackSettled();
             if(listening&&!hasAudio())stopListening();
             if(duration()>0&&!live)item().duration=duration();
-            if(!firstFrame&&!actualPlayback&&seekWhenReady>=2000&&!live)note("已继续播放至 "+time((int)(seekWhenReady/1000)));
-            else if(!firstFrame&&!actualPlayback&&!local&&!live&&target>0&&selected<target)note("当前可用最高 "+media.label(selected,true));
+            if(!automaticSource&&!firstFrame&&!actualPlayback&&!live){
+                if(seekWhenReady>=2000)note("已继续播放至 "+time((int)(seekWhenReady/1000)));
+                else if(!local&&target>0&&selected<target)note("当前可用最高 "+media.label(selected,true));
+            }
             chrome.refresh();showForMoment();
         }
         if(state==Player.STATE_ENDED&&!finished){
-            if(directLive!=null&&!firstFrame){switchSource(0,requestedPlay,false);return;}
+            if(live&&(!ready||!actualPlayback||directLive&&!firstFrame&&!listening)){
+                if(!waiting)recoverWhenPlaying(requestedPlay);
+                return;
+            }
             finished=true;busy.setVisibility(GONE);checkpoint(true);chrome.show(true);
             if(live){stopListening();}
             else if(owner.current()){
@@ -396,16 +624,26 @@ final class NativePlayer extends FrameLayout implements Player.Listener {
         }
         keepScreen();
     }
+    void liveOutput(boolean playing,boolean output){
+        if(disposed||!live||media==null||!media.live)return;
+        if(liveVisit.begin(media.roomId,playing,output))a.history.liveStarted(media.roomId,identity);
+    }
     @Override public void onIsPlayingChanged(boolean playing){
         if(disposed)return;
         if(!playing)barrage.freeze();
         else if(!listening)syncBarrageClock();
-        if(playing){actualPlayback=true;keepPlaying=true;showForMoment();}
+        if(playing){
+            if(startup!=null)startup.playing(SystemClock.elapsedRealtime());
+            playingSince=SystemClock.elapsedRealtime();
+            actualPlayback=true;keepPlaying=true;showForMoment();
+            if(live)liveOutput(true,firstFrame||listening);
+        }
         else if(!engine.getPlayWhenReady()&&prepared&&!finished){checkpoint(false);if(foreground)chrome.show(true);}
         keepScreen();chrome.refresh();
     }
     @Override public void onPlayWhenReadyChanged(boolean p,int why){
         if(disposed)return;
+        restartBufferClock();
         if(canPlay())keepPlaying=p;
         if(!p&&(why==Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS||
                 why==Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY||
@@ -414,96 +652,149 @@ final class NativePlayer extends FrameLayout implements Player.Listener {
     }
     @Override public void onRenderedFirstFrame(){
         if(disposed||!prepared)return;
-        if(directLive!=null)removeCallbacks(liveDeadline);
+        if(live&&!firstFrame)restartBufferClock();
         long now=SystemClock.elapsedRealtime();
         if(!firstFrame&&startup!=null)startup.firstFrame(firstPrepare,now);
         if(seekStarted>=0){lastSeekMs=now-seekStarted;seekStarted=-1;}
         firstFrame=true;cover.setVisibility(GONE);
+        if(live)liveOutput(engine.isPlaying(),true);
     }
     @Override public void onVideoSizeChanged(VideoSize v){
         if(v.height>0&&v.width>0){ratio=v.width*v.pixelWidthHeightRatio/v.height;fit();}
     }
+    private static int httpStatus(PlaybackException error){
+        for(Throwable cause=error;cause!=null;cause=cause.getCause())
+            if(cause instanceof HttpDataSource.InvalidResponseCodeException)return ((HttpDataSource.InvalidResponseCodeException)cause).responseCode;
+        return 0;
+    }
+    private boolean advancedLive(){
+        if(!live||media==null)return false;
+        Streams.Track t=media.videos.get(selected);
+        return t!=null&&!"avc".equals(t.family());
+    }
+    // Same tier first. A room can return a different current_qn for each codec.
+    private boolean fallbackAvc(boolean play){
+        if(!advancedLive()||waiting||casting.active()||liveAvcOnly)return false;
+        Streams.Track avc=media.liveAvc(selected);
+        if(avc==null){
+            int lower=Quality.floor(selected-1,media.castTiers().stream()
+                .filter(q->media.liveAvc(q)!=null).collect(java.util.stream.Collectors.toList()));
+            if(lower<=0)return false;
+            selected=lower;avc=media.liveAvc(lower);
+        }
+        liveAvcOnly=stayHls=true;
+        media.videos.put(selected,avc);
+        mirror=0;switchSource(0,play,true);
+        return true;
+    }
     @Override public void onPlayerError(PlaybackException error){
         if(disposed||media==null)return;
-        long ms=firstFrame?engine.getCurrentPosition():Math.max(engine.getCurrentPosition(),seekWhenReady);
+        if(!local&&identity!=Session.active){open();return;}
+        if(media.protectedPlayback&&error.errorCode>=6000&&error.errorCode<7000){
+            stall=null;cancelProbe();engine.stop();
+            fail("未能取得此影片的受保护播放许可",this::open);return;
+        }
+        long ms=recoveryPosition();
         boolean play=requestedPlay||keepPlaying||engine.getPlayWhenReady();
-        if(directLive!=null){switchSource(0,play,false);return;}
-        int http=0;
-        for(Throwable cause=error;cause!=null;cause=cause.getCause())
-            if(cause instanceof HttpDataSource.InvalidResponseCodeException)http=((HttpDataSource.InvalidResponseCodeException)cause).responseCode;
-        boolean episode=item().episodeId>0;
-        if(!local&&!live&&identity!=Session.active){open();return;}
-        if(!local&&episode&&!renewed&&(http==403||http==410)&&(actualPlayback||firstFrame)){
-            renewed=true;
-            note("正在更新播放地址");
-            changeSource(selected,ms,play,true,!media.progressive);return;
+        boolean io=error.errorCode>=2000&&error.errorCode<3000;
+        if(live&&error.errorCode>=3000&&error.errorCode<5000&&fallbackAvc(play))return;
+        if(!local&&!live&&(!prepared||waiting&&renewed))return;
+        if(!local&&(io||live&&(directLive||error.errorCode>=3000&&error.errorCode<4000
+                ||error.errorCode==PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW))){
+            if(prepared&&!waiting)recoverWhenPlaying(play);
+            return;
         }
-        Streams.Track v=media.videos.get(selected);
-        int attempts=v==null?0:v.urls.size();
-        if(!media.audios.isEmpty())attempts=Math.max(attempts,media.audios.get(audio).urls.size());
-        if(!local&&mirror+1<Math.min(3,attempts)&&error.errorCode>=2000&&error.errorCode<3000){
-            mirror++;note("正在切换备用线路");switchSource(ms,play);return;
-        }
-        if(!local&&!live&&PlaybackPolicy.compatibleFormat(episode,media.progressive,actualPlayback,http)){
-            if(episode)note("正在切换正片线路");
-            changeSource(target,ms,play,true,false);return;
-        }
-        if(!live&&!local&&error.errorCode>=4000&&error.errorCode<5000){
+        if(!live&&!local&&!renewed&&error.errorCode>=4000&&error.errorCode<5000){
             int lower=Quality.floor(selected-1,media.videos.keySet());
-            if(lower>0&&lower<selected){selected=lower;mirror=0;note("解码器已切换至 "+media.label(lower,true));switchSource(ms,play);return;}
+            if(lower>0&&lower<selected){selected=lower;mirror=0;switchSource(ms,play,true);return;}
         }
-        checkpoint(false);item().position=(int)(ms/1000);
+        int http=httpStatus(error);
         String msg=http>0?"媒体服务返回 HTTP "+http:"播放失败（"+error.errorCode+"）";
-        if(episode&&http==403)msg="正片线路拒绝了媒体请求（HTTP 403）";
+        if(!local&&!live&&renewed){videoUnavailable(msg);return;}
+        checkpoint(false);item().position=(int)(ms/1000);
         fail(local?"本机视频读取失败，点按重试":msg+"，点按重试",this::open);
     }
-    private void changeSource(int quality,long ms,boolean play,boolean recover,boolean renewPrimary){
+    private void videoUnavailable(String reason){
+        long ms=prepared?recoveryPosition():seekWhenReady;
+        checkpoint(false);item().position=(int)(ms/1000);seekWhenReady=ms;
+        stall=null;backupPending=false;prepared=ready=false;
+        engine.stop();
+        fail(reason,()->{
+            if(identity!=Session.active){open();return;}
+            keepPlaying=requestedPlay=true;
+            requestVideoStream(selected,VideoUpdate.RENEW);
+        });
+    }
+    private enum VideoUpdate { QUALITY, RENEW, COMPATIBLE }
+    private void requestVideoStream(int quality,VideoUpdate update){
+        boolean recover=update!=VideoUpdate.QUALITY,mp4=media.progressive||update==VideoUpdate.COMPATIBLE;
         stopPending();int stamp=++generation;Clip clip=Clip.decode(item().encode());
+        // Count the lookup even if the old source recovers before the reply arrives.
+        if(recover)renewed=true;
         waiting=true;busy.setVisibility(VISIBLE);alert.setVisibility(GONE);
-        if(recover){prepared=ready=false;selected=-1;seekWhenReady=ms;keepPlaying=play;chrome.refresh();}
-        job=owner.request(()->renewPrimary?Streams.resolve(clip,quality):
-            recover?Streams.mobile(clip,quality):Streams.mp4(clip,quality),result->{
+        job=owner.playbackRequest(()->recover?Streams.renewVideo(clip,quality,mp4,videoSource):Streams.mp4(clip,quality),result->{
             if(stamp!=generation||disposed)return;
             if(identity!=Session.active){open();return;}
+            if(!finishVideoRequest(recover))return;
             item().noCast|=clip.noCast;
-            boolean desired=recover?keepPlaying:intent();
-            long start=recover?ms:playhead();
-            int next=Quality.floor(quality,result.videos.keySet());
-            if(!recover&&next<=0){busy.setVisibility(GONE);waiting=false;note("没有对应或更低的可用档位");return;}
-            if(!recover&&media!=null&&media.progressive){
-                result.advertised.clear();result.advertised.addAll(media.advertised);result.advertised.addAll(result.videos.keySet());
-                if(next!=quality)result.advertised.remove(quality);
-                for(Streams.Track track:media.videos.values())result.videos.putIfAbsent(track.id,track);
+            boolean desired=recover?requestedPlay:intent();
+            long start=recover&&prepared?recoveryPosition():playhead();
+            int next=recover?quality:Quality.floor(quality,result.videos.keySet());
+            if(next<=0){note("没有对应或更低的可用档位");return;}
+            if(media.progressive){
+                result.advertised.addAll(media.advertised);
+                if(!recover){
+                    if(next!=quality)result.advertised.remove(quality);
+                    for(Streams.Track track:media.videos.values())result.videos.putIfAbsent(track.id,track);
+                }
             }
-            if(clip.episodeId<=0){mobileOwner=contentKey();preferMobileUntil=SystemClock.elapsedRealtime()+300000;}
-            media=result;waiting=false;mirror=0;audio=0;selected=next;
+            if(clip.episodeId<=0&&result.progressive){
+                mobileOwner=contentKey();preferMobileUntil=SystemClock.elapsedRealtime()+300000;
+            }
+            int track=0;
+            if(recover&&!media.audios.isEmpty()){
+                int id=media.audios.get(audio).id;
+                for(int i=0;i<result.audios.size();i++)if(result.audios.get(i).id==id){track=i;break;}
+                for(Streams.Track sound:result.audios)audioRoutes.preferRemaining(sound.urls);
+            }
+            media=result;mirror=0;audio=track;selected=next;
+            if(!recover)renewed=false;
             if(clip.episodeId>0)item().skips=result.skips.fallback(item().skips);
-            if(selected<0){keepPlaying=desired;seekWhenReady=start;noneLower();return;}
-            switchSource(start,desired);
+            switchSource(start,desired,recover);
             if(!recover)note(selected==quality?"已切换至 "+result.label(selected,true):"本次可用最高 "+result.label(selected,true));
         },s->{
             if(stamp!=generation||disposed)return;
             if(identity!=Session.active){open();return;}
-            waiting=false;busy.setVisibility(GONE);
-            if(recover){item().position=(int)(ms/1000);fail(s,this::open);}else note(s);
+            if(!finishVideoRequest(recover))return;
+            if(recover)videoUnavailable(s);else note(s);
         });
     }
+    private boolean finishVideoRequest(boolean recover){
+        waiting=false;
+        busy.setVisibility(engine.getPlaybackState()==Player.STATE_BUFFERING?VISIBLE:GONE);
+        // A slow original stream can resume while the replacement URL is being fetched.
+        return !recover||!prepared||(!finished&&engine.getPlaybackState()!=Player.STATE_READY&&!casting.active());
+    }
     private void fail(String s,Runnable retry){
+        if(casting.changingItem())casting.reset();
+        cancelProbe();
         if(live&&media==null&&owner.livePanel!=null)owner.livePanel.room(item().aid);
         engine.pause();prepared=false;leaveListening();
         waiting=false;busy.setVisibility(GONE);cover.setAlpha(.38f);
         alert.setText(s.contains("点按")?s:s+"\n点按重试");alert.setVisibility(VISIBLE);
         click(alert,()->{alert.setVisibility(GONE);cover.setAlpha(1);retry.run();});
         chrome.show(true);setKeepScreenOn(false);
+        owner.playbackSettled();
     }
     void keepScreen(){setKeepScreenOn((foreground||inPip)&&!finished&&engine.getPlayWhenReady()&&engine.getPlaybackState()!=Player.STATE_IDLE);}
     void play(boolean on){
         if(disposed||on&&!canPlay())return;
         if(on&&casting.active()){casting.show();return;}
+        if(on&&live&&liveAfterCast){auto=true;open();return;}
         transportRevision++;
         if(on&&finished){finished=false;jumps.reset();engine.seekTo(0);resetBarrageClock();actualPlayback=false;lastMark=-1;}
         keepPlaying=requestedPlay=on;if(!prepared){if(!waiting&&on)alert.performClick();return;}
-        if(on){engine.play();startTicker();showForMoment();}else{engine.pause();checkpoint(false);chrome.show(true);}
+        if(on){resumeEngine();startTicker();showForMoment();}else{engine.pause();checkpoint(false);chrome.show(true);}
         chrome.refresh();
     }
     void toggle(){if(locked)return;play(finished||!engine.getPlayWhenReady());}
@@ -514,17 +805,33 @@ final class NativePlayer extends FrameLayout implements Player.Listener {
         long d=engine.getDuration();finished=false;
         long safe=Math.max(0,d>0?Math.min(ms,d):ms);
         seekStarted=firstFrame&&safe!=engine.getCurrentPosition()&&!listening?SystemClock.elapsedRealtime():-1;
-        engine.seekTo(safe);lastPosition=safe;
+        engine.seekTo(safe);lastPosition=seekWhenReady=safe;restartBufferClock();
         resetBarrageClock();captions.time(safe);
         if(actualPlayback)checkpoint(false);
         showForMoment();return true;
     }
+    void castStarted(){
+        play(false);
+        if(live){
+            stopPending();liveQualityRequest++;waiting=false;busy.setVisibility(GONE);
+            keepPlaying=requestedPlay=false;engine.stop();
+        }
+    }
     void castReturned(int seconds){
+        if(live){
+            // Live playlists expire while the TV is playing. Reload the live edge on
+            // the next local play, never seek the handset to the TV's elapsed time.
+            liveAfterCast=true;
+            return;
+        }
+        if(deferredCast&&!disposed&&media!=null&&identity==Session.active){
+            deferredCast=false;switchSource(Math.max(0,seconds)*1000L,false);return;
+        }
         if(disposed||!prepared)return;
         actualPlayback=false;lastMark=-1;
         finished=false;long ms=Math.max(0,seconds)*1000L;
         if(engine.isCurrentMediaItemSeekable()){
-            engine.seekTo(ms);lastPosition=ms;
+            engine.seekTo(ms);lastPosition=seekWhenReady=ms;restartBufferClock();
             resetBarrageClock();captions.time(ms);
         }
         chrome.show(true);
@@ -586,26 +893,27 @@ final class NativePlayer extends FrameLayout implements Player.Listener {
     private void chooseQuality(int quality,boolean remember){
         if(disposed||media==null||waiting&&!prepared)return;
         if(live){chooseLiveQuality(quality,remember);return;}
-        if(waiting&&media.progressive){stopPending();generation++;waiting=false;busy.setVisibility(GONE);}
+        if(waiting&&renewed&&selected==quality)return;
+        if(waiting){stopPending();generation++;waiting=false;busy.setVisibility(GONE);}
         if(media.progressive&&!media.videos.containsKey(quality)&&media.advertised.contains(quality)){
             if(remember)lib.p.edit().putInt(prefKey,quality).apply();
-            changeSource(quality,playhead(),intent(),false,false);return;
+            requestVideoStream(quality,VideoUpdate.QUALITY);return;
         }
         if(!media.videos.containsKey(quality))return;
         if(remember&&!local&&!live)lib.p.edit().putInt(prefKey,quality).apply();
+        target=quality;
         if(selected==quality&&prepared){note("当前为 "+media.label(quality,true));return;}
         long ms=playhead();boolean play=intent();selected=quality;mirror=0;renewed=false;
-        if(item().episodeId>0)target=quality;
         switchSource(ms,play);note("已切换至 "+media.label(selected,true));
     }
     private void chooseLiveQuality(int quality){chooseLiveQuality(quality,false);}
     private void chooseLiveQuality(int quality,boolean remember){
         if(!media.advertised.contains(quality))return;
         if(remember)lib.p.edit().putInt(LiveQuality.DEFAULT,quality).apply();
-        requestLiveStream(quality,false);
+        requestLiveStream(quality,LiveUpdate.QUALITY);
     }
     void refreshLive(){
-        if(!live||disposed||locked||!owner.current())return;
+        if(!live||disposed||locked||!owner.current()||casting.active())return;
         long now=SystemClock.elapsedRealtime();
         if(waiting||now<nextLiveRefresh)return;
         nextLiveRefresh=now+1200;
@@ -614,32 +922,66 @@ final class NativePlayer extends FrameLayout implements Player.Listener {
         chrome.liveRefresh.animate().rotation(360).setDuration(600).start();
         if(owner.livePanel!=null)owner.livePanel.reconnect();
         if(media==null||selected<=0||identity!=Session.active){open();return;}
-        requestLiveStream(selected,true);
+        requestLiveStream(selected,LiveUpdate.REFRESH);
     }
-    private void requestLiveStream(int quality,boolean refresh){
+    private enum LiveUpdate { QUALITY, REFRESH, RECOVER }
+    private void liveUnavailable(String reason){
+        stall=null;backupPending=false;prepared=false;
+        engine.stop();
+        fail(reason,()->{auto=true;open();});
+    }
+    private boolean stillNeedsRecovery(){
+        if(engine.isPlaying())return false;
+        if(requestedPlay&&canPlay()&&!casting.active())return true;
+        // A pause or background transition during the lookup takes precedence over the reply.
+        backupPending=engine.getPlaybackState()==Player.STATE_IDLE||engine.getPlaybackState()==Player.STATE_ENDED;
+        return false;
+    }
+    private void requestLiveStream(int quality,LiveUpdate update){
         // Keep playing the current stream until the new room response has a usable track.
+        recordPlaylistWinner();cancelProbe();
+        boolean refresh=update!=LiveUpdate.QUALITY,recover=update==LiveUpdate.RECOVER;
         int request=++liveQualityRequest,stamp=generation;
         if(waiting){stopPending();finishLiveRequest();}
-        if(!refresh&&selected==quality&&prepared){note("当前为 "+currentQuality());return;}
+        if(!refresh&&selected==quality&&prepared){target=quality;note("当前为 "+currentQuality());return;}
         int action=transportRevision;
         boolean restart=refresh&&(finished||!prepared&&requestedPlay);
         Streams previous=media;
         waiting=true;busy.setVisibility(VISIBLE);
-        job=owner.request(()->previous.changeLiveQuality(quality,Streams::loadRoom),result->{
+        job=owner.playbackRequest(()->recover?previous.renewLive(quality,liveSource):previous.changeLiveQuality(quality,liveSource),result->{
             if(disposed||generation!=stamp||request!=liveQualityRequest)return;
             if(identity!=Session.active){open();return;}
             finishLiveRequest();
+            if(recover&&!stillNeedsRecovery())return;
             int next=Quality.floor(quality,result.videos.keySet());
-            if(next<=0){note("没有对应或更低的画质，已保留当前画质");return;}
-            boolean play=canPlay()?intent():keepPlaying;
+            if(next<=0){
+                if(engine.getPlaybackState()==Player.STATE_IDLE||engine.getPlaybackState()==Player.STATE_ENDED)
+                    liveUnavailable("当前直播画质暂不可用");
+                else note("没有对应或更低的画质，已保留当前画质");
+                return;
+            }
+            boolean play=recover||(canPlay()?intent():keepPlaying);
             if(restart&&action==transportRevision)play=true;
-            media=result;target=quality;selected=next;mirror=0;
-            switchSource(0,play);
-            if(!refresh||next!=quality)note((next==quality?"已切换至 ":"本次可用最高 ")+currentQuality());
+            if(liveAvcOnly){
+                Streams.Track avc=result.liveAvc(next);
+                if(avc==null){
+                    if(recover)liveUnavailable("该档直播暂未提供兼容编码");else note("已保留当前画质");
+                    return;
+                }
+                result.videos.put(next,avc);
+            }
+            media=result;target=quality;selected=next;mirror=0;renewed=recover;
+            liveAfterCast=false;
+            switchSource(0,play,recover);
+            if(!recover&&(!refresh||next!=quality))note((next==quality?"已切换至 ":"本次可用最高 ")+currentQuality());
         },message->{
             if(disposed||generation!=stamp||request!=liveQualityRequest)return;
             if(identity!=Session.active){open();return;}
-            finishLiveRequest();note(message);
+            finishLiveRequest();
+            if(recover){if(stillNeedsRecovery()&&!fallbackAvc(requestedPlay))liveUnavailable(message);}
+            else if(engine.getPlaybackState()==Player.STATE_IDLE||engine.getPlaybackState()==Player.STATE_ENDED)
+                liveUnavailable(message);
+            else note(message);
         });
     }
     private void finishLiveRequest(){
@@ -652,6 +994,7 @@ final class NativePlayer extends FrameLayout implements Player.Listener {
         for(int i=0;i<options.length;i++)options[i]="AAC  ·  "+Math.round(media.audios.get(i).bps/1000f)+" kbps";
         Panels.options(a,"音质",options,audio,i->{
             if(i==audio)return;
+            if(waiting){stopPending();generation++;waiting=false;}
             long position=playhead();boolean play=intent();audio=i;mirror=0;switchSource(position,play);
         });
     }
@@ -717,6 +1060,7 @@ final class NativePlayer extends FrameLayout implements Player.Listener {
     }
     void flip(){
         if(disposed)return;
+        if(secureSurface){note("受保护的影片不支持画面镜像");return;}
         if(output instanceof SurfaceView){
             // A TextureView can be mirrored independently of captions, controls and danmaku.
             View old=output;
@@ -735,7 +1079,7 @@ final class NativePlayer extends FrameLayout implements Player.Listener {
         if(disposed)return;
         Format v=engine.getVideoFormat(),sound=engine.getAudioFormat();
         StringBuilder text=new StringBuilder("Media3 ExoPlayer");
-        if(media!=null)text.append("   ·   ").append(live?(directLive!=null?"FLV":"HLS"):local?"本地":media.progressive?"MP4":media.audios.isEmpty()?"渐进式":"DASH");
+        if(media!=null)text.append("   ·   ").append(live?(directLive?"FLV":"HLS"):local?"本地":media.progressive?"MP4":media.audios.isEmpty()?"渐进式":"DASH");
         text.append("\n\n当前画质    ").append(currentQuality());
         if(item().offlineVideo())text.append("\n离线弹幕    ").append(item().cacheDanmaku<0?"未缓存":item().cacheDanmaku+" 条");
         if(!local&&!live)text.append("\n默认画质    ").append(Quality.badge(Streams.setting(lib,prefKey)));
@@ -753,6 +1097,9 @@ final class NativePlayer extends FrameLayout implements Player.Listener {
         androidx.media3.exoplayer.DecoderCounters counter=engine.getVideoDecoderCounters();
         if(counter!=null){counter.ensureUpdated();text.append("\n已渲染帧    ").append(counter.renderedOutputBufferCount).append("    丢帧 ").append(counter.droppedBufferCount);}
         text.append("\n显示方式    ").append(output instanceof SurfaceView?"SurfaceView":"TextureView");
+        int count=routes();
+        if(!local&&!live&&count>0)text.append("\n当前线路    ").append(mirror+1).append(" / ").append(count);
+        if(startup!=null&&startup.playMs()>=0)text.append("\n打开至起播    ").append(startup.playMs()).append(" ms");
         if(startup!=null&&startup.complete()){
             text.append("\n首帧耗时    ").append(startup.totalMs()).append(" ms");
             text.append("\n页面准备    ").append(startup.detailsMs()).append(" ms");
@@ -842,15 +1189,14 @@ final class NativePlayer extends FrameLayout implements Player.Listener {
     void pictureChanged(boolean on){
         entered=false;inPip=on;if(on){closeOptions();visualMode();}owner.layoutPlayer(on||full);a.systemBars(on||full,true);
         chrome.setVisibility(on?GONE:VISIBLE);barrage.setVisibility(on?GONE:VISIBLE);captions.setVisibility(on?GONE:VISIBLE);
-        if(on){if(keepPlaying)engine.play();startTicker();controls.update();}
+        if(on){if(keepPlaying)resumeEngine();startTicker();controls.update();}
         else if(a.foreground)resume();else postDelayed(()->{if(!disposed&&!a.foreground&&!inPip)suspend();},300);
     }
     void resume(){
         if(disposed)return;
-        foreground=true;visualMode();captions.resume();startTicker();
+        foreground=true;casting.resume();visualMode();captions.resume();startTicker();
         if(sequence.timedOut(SystemClock.elapsedRealtime()))halt.run();
-        if(prepared&&keepPlaying&&!finished&&!casting.active())engine.play();
-        if(directLive!=null&&prepared&&!firstFrame){removeCallbacks(liveDeadline);post(liveDeadline);}
+        if(prepared&&keepPlaying&&!finished&&!casting.active())resumeEngine();
         if(prepared&&identity!=Session.active&&!local&&!live){
             boolean play=keepPlaying;checkpoint(false);auto=play;open();
         }
@@ -908,7 +1254,7 @@ final class NativePlayer extends FrameLayout implements Player.Listener {
         if(inPip||entered||a.isInPictureInPictureMode())return;
         checkpoint(false);
         if(prepared)keepPlaying=engine.getPlayWhenReady()&&!finished;
-        removeCallbacks(tick);removeCallbacks(dismiss);
+        cancelProbe();removeCallbacks(tick);removeCallbacks(dismiss);
         barrage.freeze();chrome.resetTouch();chrome.resetBrightness();setKeepScreenOn(false);
         boolean home=!a.foreground&&owner.current()&&!a.isFinishing()&&!a.isDestroyed()&&!passing;
         if(home&&backgroundEnabled()&&prepared&&keepPlaying&&hasAudio()&&!casting.active()&&ListeningService.owns(controls)){
@@ -918,10 +1264,10 @@ final class NativePlayer extends FrameLayout implements Player.Listener {
         }
         controls.update();
     }
-    void stopPending(){if(job!=null)job.cancel(true);}
+    void stopPending(){cancelProbe();if(job!=null)job.cancel(true);}
     void retire(){
         if(disposed)return;
-        closeOptions();casting.release();removeCallbacks(liveDeadline);
+        closeOptions();casting.release();
         checkpoint(false);disposed=true;generation++;stopPending();removeCallbacks(halt);removeCallbacks(tick);removeCallbacks(dismiss);
         chrome.resetTouch();chrome.resetBrightness();
         controls.release();engine.removeListener(this);

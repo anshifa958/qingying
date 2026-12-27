@@ -63,6 +63,7 @@ final class FeedCards {
         if(c.likes==0)c.likes=FeedNumbers.likes(c.badge);
         c.orientation=direction(row.optJSONObject("dimension"));
         if(c.orientation==0&&video!=null)c.orientation=direction(video.optJSONObject("dimension"));
+        if(c.orientation==0)c.orientation=BadgePolicy.playerOrientation(field(row,"uri"),c.aid,c.cid);
         if(c.badge.contains("竖屏")||"vertical_av".equals(type))c.orientation=2;
         return c;
     }

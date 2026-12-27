@@ -27,6 +27,12 @@ public final class Lab extends Application implements Application.ActivityLifecy
         volatile CountDownLatch delay;
         final AtomicInteger sent=new AtomicInteger();
         volatile int attempts;
+        final AtomicInteger visits=new AtomicInteger();
+        public Boolean paused()throws Exception{
+            if(down)throw new java.io.IOException("Synthetic outage");
+            return paused;
+        }
+        public void enter(long room,Session owner){visits.incrementAndGet();}
         String last="";
         public HistorySync.Remote read(String cursor,boolean privacy){
             HistorySync.Remote data=new HistorySync.Remote();data.paused=paused;
@@ -52,6 +58,8 @@ public final class Lab extends Application implements Application.ActivityLifecy
         // Do not race a saved fixture left by an interrupted run with the injected backend.
         a.account.close();
         if(UpgradeCheck.ID.equals(getPackageName())){a.root.postOnAnimation(()->UpgradeCheck.run(a));return;}
+        if(a.getIntent().getBooleanExtra("testStall",false)){a.root.post(()->new PlaybackStallLab(this).run());return;}
+        if(a.getIntent().getBooleanExtra("testLiveStall",false)){a.root.post(()->new LiveStallLab(this).run());return;}
         // A cold emulator can briefly put a system dialog in front of this activity.
         await(()->a.hasWindowFocus()&&a.root.isLaidOut(),this::begin);
     }
@@ -223,7 +231,10 @@ public final class Lab extends Application implements Application.ActivityLifecy
         await(()->visiblePic()!=null&&gallery.getWidth()>0,()->main.postDelayed(()->{
             check(color()==1,"Initial image not rendered");
             gesture(.82f,.6f,.16f,.6f);
-            await(()->color()==2&&!gallery.transitioning(),()->main.postDelayed(this::zoom,340));
+            await(()->color()==2&&!gallery.transitioning(),()->{
+                check(visiblePic().getImageAlpha()==255&&visiblePic().getAlpha()==1f,"Swiped image must be fully opaque");
+                main.postDelayed(this::zoom,340);
+            });
         },350));
     }
     private android.widget.ImageView visiblePic(){
@@ -566,7 +577,7 @@ public final class Lab extends Application implements Application.ActivityLifecy
             org.json.JSONObject r=new org.json.JSONObject().put("id",312).put("type",2).put("bvid","BV0000000012").put("title","示例").put("duration",20)
                 .put("upper",new org.json.JSONObject().put("name","合成名称")).put("cnt_info",new org.json.JSONObject().put("play",20));
             data.put("medias",new org.json.JSONArray().put(r));
-            VideoQueue.Batch batch=VideoQueue.parse(data,true);
+            VideoQueue.Batch batch=VideoQueue.favorites(data);
             check(batch.next&&batch.items.size()==1&&batch.items.get(0).views==20&&batch.items.get(0).author.equals("合成名称"),"Favorites row metadata");
             check(batch.items.get(0).favoriteId==312&&batch.items.get(0).favoriteType==2,"Missing favorite resource identity");
             check(Interactions.removeFavoriteForm(batch.items.get(0),901).equals("resources=312%3A2&add_media_ids=&del_media_ids=901"),"Remove from current folder only");

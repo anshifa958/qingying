@@ -35,10 +35,13 @@ final class SavedChanges {
         return fallback;
     }
     void apply(long folder,List<Clip> list,long now){
+        apply(folder,list,now,true);
+    }
+    void apply(long folder,List<Clip> list,long now,boolean includeAdditions){
         edits.removeIf(e->e.until<=now);
         for(Edit e:edits)if(e.folder==folder){
             if(e.added==null)list.removeIf(e::matches);
-            else if(list.stream().noneMatch(e::matches))list.add(0,e.added);
+            else if(includeAdditions&&list.stream().noneMatch(e::matches))list.add(0,e.added);
         }
     }
     static void changed(MainActivity a,long folder,long id,int type,Clip added){

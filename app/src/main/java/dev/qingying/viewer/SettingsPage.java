@@ -212,6 +212,7 @@ final class SettingsPage extends Page{
                 group("");toggle("视频详情页直接播放","进入视频详情页后自动播放视频","autoplay");
                 toggle("视频详情页直接全屏","进入视频详情页后自动全屏播放视频","autoFull");
                 toggle("自动播放下一集","当前分集播放完成后继续","autoNext");
+                toggle("投屏自动下一集","投屏时按合集、剧集或分 P 顺序继续播放","castAutoNext");
                 break;
             case "弹幕设置":
                 group("");toggle("记忆弹幕开关状态","关闭记忆后，新视频会显示弹幕","rememberDm");

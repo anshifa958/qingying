@@ -162,7 +162,14 @@ class PassportForms {
         return new HumanCheck(a,challenge,ok,fail);
     }
     Passport.User verified(Session fresh)throws Exception{return Passport.finish(fresh,this);}
-    JSONObject profile(Session session)throws Exception{return Bili.raw("/x/web-interface/nav",session,null);}
+    JSONObject profile(Session session)throws Exception{
+        JSONObject nav=Bili.raw("/x/web-interface/nav",session,null);
+        if(nav.optInt("code",-1)==0){
+            try{session.wbi.seed(LiveDanmakuAuth.mixinKey(nav));}
+            catch(IllegalArgumentException missing){/* Profile verification is independent of WBI. */}
+        }
+        return nav;
+    }
 
     private static String field(JSONObject object,String key,int max)throws Bili.Problem{
         Object raw=object.opt(key);

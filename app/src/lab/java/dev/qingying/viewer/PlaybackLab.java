@@ -54,7 +54,8 @@ final class PlaybackLab {
         check(Clip.fromInput("https://www.bilibili.com/bangumi/play/ep12345").episodeId==12345,"Direct PGC episode");
         check(Clip.fromInput("BV17x411w7KC?p=2").page==2,"Ordinary BV part");
     }
-    private void manifests()throws Exception{
+    void manifests()throws Exception{
+        laterPages();
         String url="https://upos-test.solseed.cn/sample.mp4?x=abc%2B123&y=%3D";
         JSONObject part=new JSONObject().put("url",url).put("length",1218000);
         JSONObject full=new JSONObject().put("format","mp4").put("timelength",1218000)
@@ -62,6 +63,8 @@ final class PlaybackLab {
             .put("accept_quality",new JSONArray().put(80).put(64).put(16))
             .put("last_play_cid",44559000000L).put("last_play_time",12000);
         Streams s=Streams.parseMp4(full,true,44559000000L);
+        episodeLookups(full);
+        liveVariants();
         check(s.progressive&&s.videos.get(64).at(0).equals(url),"Provider media URL kept intact");
         check(s.advertised.size()==2&&s.advertised.contains(16)&&!s.advertised.contains(80),"Only advertised levels under granted cap");
         check(s.resumeMs==12000&&Streams.parseMp4(full,true,44559000001L).resumeMs==0,"Resume follows CID");
@@ -72,9 +75,144 @@ final class PlaybackLab {
                 catch(Bili.Problem denied){check(true,"Rejected "+key);}
             }
         }
+        JSONObject dash=new JSONObject().put("video",new JSONArray().put(new JSONObject()));
+        JSONObject protectedEpisode=new JSONObject().put("is_drm",true).put("dash",dash);
+        check(Streams.onlineAccess(protectedEpisode,true,true),"Online DRM goes to platform playback");
+        check(!Streams.onlineAccess(full,true,true),"Ordinary video keeps its original player");
+        for(int i=0;i<8;i++){
+            try{
+                switch(i){
+                    case 0->Streams.checkAccess(protectedEpisode,true);
+                    case 1->Streams.onlineAccess(protectedEpisode,true,false);
+                    case 2->Streams.onlineAccess(new JSONObject(protectedEpisode.toString()).put("is_preview",1),true,true);
+                    case 3->Streams.onlineAccess(new JSONObject(protectedEpisode.toString()).put("error_code",1),true,true);
+                    case 4->Streams.onlineAccess(new JSONObject().put("is_drm",true),true,true);
+                    case 5->Streams.onlineAccess(new JSONObject(protectedEpisode.toString()).put("rights",new JSONObject().put("is_preview",true)),true,true);
+                    case 6->Streams.onlineAccess(new JSONObject().put("dash",new JSONObject().put("error_code",1)),true,true);
+                    case 7->Streams.onlineAccess(new JSONObject().put("is_drm",true).put("dash",new JSONObject().put("video",new JSONArray())),true,true);
+                }
+                throw new AssertionError("Unexpected protected access "+i);
+            }catch(Bili.Problem denied){check(true,"Protected playback guard "+i);}
+        }
         part.put("length",180000);
         try{Streams.parseMp4(full,true,1);throw new AssertionError("Partial episode");}
         catch(Bili.Problem denied){check(true,"Reject short preview segment");}
+    }
+    private void episodeLookups(JSONObject full)throws Exception{
+        Clip clip=new Clip();clip.episodeId=12;clip.cid=44559000000L;
+        int[] calls={0};
+        JSONObject progress=new JSONObject().put("current_watch_progress",23500);
+        JSONObject markers=new JSONObject().put("skip",new JSONObject().put("op",new JSONObject().put("start",0).put("end",12)));
+        JSONObject ogv=new JSONObject().put("code",0).put("data",markers.put("video_info",full).put("watch_progress",progress));
+        JSONObject business=new JSONObject().put("user_status",new JSONObject().put("watch_progress",progress));
+        JSONObject second=new JSONObject().put("code",0).put("result",new JSONObject().put("video_info",full)
+            .put("play_view_business_info",business));
+        Streams first=EpisodePlayback.resolve(clip,true,api->{calls[0]++;return second;});
+        check(calls[0]==1&&first.resumeMs==23500,"V2 normalized progress and single request");
+        calls[0]=0;
+        Streams fallback=EpisodePlayback.resolve(clip,true,api->{
+            calls[0]++;
+            return api==EpisodePlayback.Api.V2?new JSONObject().put("code",0).put("result",new JSONObject()):ogv;
+        });
+        check(calls[0]==2&&fallback.resumeMs==23500&&fallback.skips.op.end==12000,"OGV resume and opening");
+        calls[0]=0;
+        Streams legacy=EpisodePlayback.resolve(clip,true,api->{
+            calls[0]++;
+            if(api==EpisodePlayback.Api.OGV)throw new Bili.PlaybackUnavailable("offline");
+            if(api==EpisodePlayback.Api.V2)return new JSONObject().put("code",-404);
+            return new JSONObject().put("code",0).put("result",full);
+        });
+        check(calls[0]==3&&legacy.resumeMs==12000,"Legacy episode compatibility");
+        for(JSONObject error:new JSONObject[]{
+            new JSONObject().put("code",-10403),new JSONObject().put("code",-101),new JSONObject().put("code",-352),
+            new JSONObject().put("code",0).put("result",new JSONObject().put("not_playable_reason",new JSONObject().put("code",12))),
+            new JSONObject().put("code",0).put("result",new JSONObject().put("video_info",new JSONObject().put("is_preview",1))),
+            new JSONObject().put("code",0).put("result",new JSONObject().put("rights",new JSONObject().put("v_voucher","test")))}){
+            calls[0]=0;
+            try{EpisodePlayback.resolve(clip,false,api->{calls[0]++;return error;});throw new AssertionError("Expected refusal");}
+            catch(Bili.Problem refused){check(calls[0]==1,"No replay on playback denial");}
+        }
+    }
+    private static JSONObject variant(String type,int qn,int bandwidth)throws Exception{
+        return new JSONObject().put("codec_name",type).put("current_qn",qn)
+            .put("media_info",new JSONObject().put("width",1920).put("height",1080).put("realtime_avg_bw",bandwidth))
+            .put("base_url","/test-"+type+".m3u8")
+            .put("url_info",new JSONArray().put(new JSONObject().put("host","https://fixture.bilivideo.com").put("extra","")));
+    }
+    private void liveVariants()throws Exception{
+        JSONArray entries=new JSONArray().put(variant("avc",400,800)).put(variant("hevc",400,600))
+            .put(variant("av1",400,500)).put(variant("avc",250,200)).put(variant("av1",10000,1200));
+        JSONObject format=new JSONObject().put("format_name","fmp4").put("codec",entries);
+        JSONObject stream=new JSONObject().put("protocol_name","http_hls").put("format",new JSONArray().put(format));
+        JSONObject room=new JSONObject().put("live_status",1).put("room_id",1).put("playurl_info",
+            new JSONObject().put("playurl",new JSONObject().put("stream",new JSONArray().put(stream))));
+        Streams phone=Streams.parseRoom(1,room,(codec,w,h)->w==1920&&h==1080);
+        check("av1".equals(phone.videos.get(400).family())&&phone.liveAvc(400)!=null,"Lower bandwidth within requested quality and AVC fallback");
+        check("hevc".equals(Streams.parseRoom(1,room,(codec,w,h)->"hevc".equals(codec)).videos.get(400).family()),"HEVC decoder only");
+        Streams restricted=Streams.parseRoom(1,room,(codec,w,h)->false);
+        check(!restricted.videos.containsKey(10000)&&restricted.castTiers().contains(10000)&&restricted.choices(400).size()==3,
+            "TV retains codecs when phone has no decoder");
+        java.util.List<CastStreams.Choice> options=new java.util.ArrayList<>();
+        for(int id:restricted.castTiers())for(Streams.Track t:restricted.choices(id))
+            options.add(new CastStreams.Choice(id,t.variant(),CastStreams.rank(true,t,"hevc".equals(t.family())),()->null));
+        CastStreams.sort(options,"");
+        check(options.get(0).qn()==10000&&options.get(1).key().contains("hevc"),"Higher quality before device hints");
+        options.remove(0);options.remove(0);
+        check(options.get(0).qn()==400&&options.get(1).qn()==400&&options.get(2).qn()==250,"Use remaining same-quality codecs before downgrade");
+        check(CastStreams.nextLiveLookup(restricted,10000)<0&&CastStreams.readyTiers(restricted,400).size()==2,
+            "No live lookup when URLs for every lower tier are present");
+        restricted.variants.remove(400);restricted.videos.remove(400);
+        check(CastStreams.readyTiers(restricted,10000).equals(java.util.Collections.singleton(10000))
+            &&CastStreams.nextLiveLookup(restricted,10000)==400,"Defer 2M until advertised 4M has been tried");
+        int[] calls={0};
+        Streams middle=restricted.castFallback(400,(id,qn)->{
+            calls[0]++;check(id==1&&qn==400,"Fetch just the missing live tier");return phone;
+        });
+        check(calls[0]==1&&CastStreams.readyTiers(middle,400).iterator().next()==400,
+            "Resume at 4M without retrying original");
+        Streams timeout=restricted.castFallback(400,(id,qn)->{throw new java.net.SocketTimeoutException();});
+        check(CastStreams.nextLiveLookup(timeout,400)<0&&CastStreams.readyTiers(timeout,400).contains(250),
+            "A missing tier timing out still permits the existing lower stream");
+        try{
+            restricted.castFallback(400,(id,qn)->{throw new Bili.Problem("denied");});
+            throw new AssertionError("Rejected live lookup continued");
+        }catch(Bili.Problem denied){check(true,"Do not reuse a stale URL on authorization denial");}
+    }
+    private void laterPages()throws Exception{
+        int[] reads={0};
+        WatchLater.Pages pages=n->{
+            reads[0]++;
+            JSONArray rows=new JSONArray();
+            for(int i=20*(n-1)+1;i<=Math.min(n*20,43);i++){
+                Clip c=Lab.item(i);
+                rows.put(new JSONObject().put("bvid",c.bv).put("aid",c.aid).put("title",c.title)
+                    .put("duration",c.duration).put("progress",i==43?-1:12));
+            }
+            return new JSONObject().put("list",rows).put("count",43);
+        };
+        WatchLater query=new WatchLater("  示例  ",true,1);
+        check("2".equals(query.fields(1).get("viewed"))&&"true".equals(query.fields(1).get("asc"))
+            &&"示例".equals(query.fields(1).get("key")),"Remote watch-later query");
+        VideoQueue.Batch first=query.read(1,pages);
+        check(reads[0]==1&&first.items.size()==20&&first.next&&first.through==1,"Show first watch-later page immediately");
+        VideoQueue.Batch end=query.read(3,pages);
+        check(reads[0]==2&&end.items.size()==3&&!end.next&&end.through==3,"Last watch-later page");
+        VideoQueue.Batch sorted=new WatchLater("",false,2).read(1,pages);
+        check(reads[0]==5&&sorted.items.size()==43&&!sorted.next,"Duration sort loads all matches on demand");
+        reads[0]=0;
+        VideoQueue.Batch out=new VideoQueue.Batch();
+        WatchLater.collect(pages,0,out);
+        check(reads[0]==3&&out.items.size()==43&&!out.next,"All watch-later pages for local filters and queue");
+        check(out.items.get(0).position==12&&out.items.get(42).position==660,"Completed and partial progress");
+        reads[0]=0;
+        check(WatchLater.collect(pages,Lab.item(21).aid,null)&&reads[0]==2,"Membership on page two");
+        reads[0]=0;
+        check(!WatchLater.collect(pages,Lab.item(44).aid,null)&&reads[0]==3,"Negative membership needs the entire list");
+        check(!WatchLater.collect(p->new JSONObject().put("count",0).put("list",JSONObject.NULL),101,null),"Empty watch-later");
+        try{
+            WatchLater.collect(n->pages.read(1),999,null);
+            throw new AssertionError("Repeated a page indefinitely");
+        }catch(Bili.Problem stopped){check(true,"Watch-later stopped on repeated pages");}
     }
     private void folders(){
         MainActivity a=lab.a;

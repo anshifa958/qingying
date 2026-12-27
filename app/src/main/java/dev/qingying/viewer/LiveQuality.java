@@ -9,18 +9,27 @@ import java.util.Set;
 final class LiveQuality {
     private static final int ORIGINAL=10000;
     static final String DEFAULT="quality_live";
+    static final String PLAY_INFO="https://api.live.bilibili.com/xlive/web-room/v2/index/getRoomPlayInfo";
     static final int[] IDS={10000,400,250,150,80};
     static final String[] TITLES={"原画（可用最高）","蓝光 4M","超清 2M","高清","流畅"};
     private LiveQuality(){}
 
-    static String request(long room,int desired){
+    static String request(long room,int desired,String mix,long now){
         if(room<=0||desired<0)throw new IllegalArgumentException();
-        return "https://api.live.bilibili.com/xlive/web-room/v2/index/getRoomPlayInfo?room_id="+room
-            +"&protocol=0,1&format=0,1,2&codec=0,1&qn="+(desired==Quality.BEST?ORIGINAL:desired)+"&platform=web";
+        return PLAY_INFO+"?"+Wbi.query(Wbi.fields("room_id",""+room,"protocol","0,1","format","0,1,2",
+            "codec","0,1,2","qn",""+(desired==Quality.BEST?ORIGINAL:desired),"platform","web","web_location","444.8",
+            "ptype","8","dolby","5","panorama","1"),mix,now);
     }
     static boolean compatible(String protocol,String codec){
-        return protocol!=null&&codec!=null&&protocol.toLowerCase(Locale.ROOT).contains("hls")
-            &&codec.toLowerCase(Locale.ROOT).startsWith("avc");
+        if(protocol==null||codec==null||!protocol.toLowerCase(Locale.ROOT).contains("hls"))return false;
+        return codec.toLowerCase(Locale.ROOT).startsWith("avc")||"hevc".equals(codec)||"av1".equals(codec);
+    }
+    // Compare values reported by the same room for the same qn. Missing bandwidth is not zero.
+    static boolean prefer(long candidate,long current,int candidateCompatibility,int currentCompatibility){
+        if(candidate>0&&current>0&&candidate!=current)return candidate<current;
+        if(candidate>0&&current<=0)return true;
+        if(candidate<=0&&current>0)return false;
+        return candidateCompatibility>currentCompatibility;
     }
     static String label(int qn,Map<Integer,String> labels){
         String desc=labels.get(qn);

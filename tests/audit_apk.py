@@ -76,11 +76,13 @@ def audit(artifact: Path) -> None:
                           b'/x/web-interface/archive/like', b'/web_im/v1/web_im/send_msg',
                           b'/x/web-interface/archive/has/like', b'/x/web-interface/archive/coins',
                           b'/x/web-interface/popular', b'/x/v2/reply/count', b'/x/space/fav/season/list',
-                          b'/x/player/pagelist'):
+                          b'/x/player/pagelist', b'/x/player/playurl', b'/x/player/v2?', b'QYWebSmoke', b'QYQualityTest'):
             assert signature not in combined, signature
         for marker in (b'ExoPlayer', b'NativePlayer', b'SignInPanel', b'/x/click-interface/web/heartbeat',
+                       b'/xlive/web-room/v1/index/roomEntryAction',
                        b'/x/web-interface/history/cursor', b'AndroidKeyStore', b'android/view/SurfaceView', b'/x/player/videoshot', b'VideoQueue',
-                       b'android/media/session/MediaSession', b'/x/v2/history/shadow', b'/x/player/playurl',
+                       b'android/media/session/MediaSession', b'/x/v2/history/shadow', b'/x/player/wbi/playurl',
+                       b'/x/player/wbi/v2', b'/x/web-interface/wbi/view', b'/x/v2/history/toview/web', b'w_rid',
                        b'LoginFields', b'PassportForms', b'HumanCheck', b'Lcom/geetest/sdk/GT3GeetestUtils;',
                        b'ScanPage', b'android/hardware/camera2', b'/x/passport-login/web/qrcode/confirm',
                        b'/x/passport-tv-login/h5/qrcode/confirm', b'/x/passport-login/web/qrcode/scene',

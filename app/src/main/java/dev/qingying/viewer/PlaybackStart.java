@@ -3,7 +3,7 @@ package dev.qingying.viewer;
 /** Main-thread rendezvous for one selected video. No worker is blocked waiting for history. */
 final class PlaybackStart {
     private final long opened,requested;
-    private long preparing=-1,rendered=-1;
+    private long preparing=-1,rendered=-1,started=-1;
     private boolean historyReady,submitted;
     private Runnable pending;
 
@@ -41,6 +41,8 @@ final class PlaybackStart {
         rendered=Math.max(preparing,now);
     }
     boolean complete(){return rendered>=0;}
+    void playing(long now){if(started<0)started=Math.max(opened,now);}
+    long playMs(){return started<0?-1:started-opened;}
     long totalMs(){return rendered-opened;}
     long detailsMs(){return requested-opened;}
     long sourceMs(){return preparing-requested;}

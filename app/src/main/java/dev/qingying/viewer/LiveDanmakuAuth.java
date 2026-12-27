@@ -1,9 +1,6 @@
 package dev.qingying.viewer;
 
 import java.net.URI;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.util.Locale;
 import org.json.JSONObject;
 
 /** WBI-authenticated live danmaku ticket request. */
@@ -37,22 +34,12 @@ final class LiveDanmakuAuth {
     }
     static String requestPath(long room,String mixin,long seconds){
         if(room<=0||mixin==null||mixin.length()!=32||seconds<=0)throw new IllegalArgumentException("Invalid live danmaku request");
-        String query="id="+room+"&web_location=444.8&wts="+seconds;
-        String digest=hex(md5((query+mixin).getBytes(StandardCharsets.UTF_8)));
-        return "/xlive/web-room/v1/index/getDanmuInfo?"+query+"&w_rid="+digest;
+        return "/xlive/web-room/v1/index/getDanmuInfo?"+Wbi.query(
+            Wbi.fields("id",""+room,"web_location","444.8"),mixin,seconds);
     }
     static String ticketUrl(String path){
         if(path==null||!path.startsWith("/xlive/web-room/v1/index/getDanmuInfo?"))
             throw new IllegalArgumentException("Invalid live danmaku path");
         return API+path;
-    }
-    private static byte[] md5(byte[] input){
-        try{return MessageDigest.getInstance("MD5").digest(input);}
-        catch(Exception missing){throw new IllegalStateException("MD5 unavailable",missing);}
-    }
-    private static String hex(byte[] bytes){
-        StringBuilder out=new StringBuilder(bytes.length*2);
-        for(byte value:bytes)out.append(String.format(Locale.ROOT,"%02x",value&255));
-        return out.toString();
     }
 }

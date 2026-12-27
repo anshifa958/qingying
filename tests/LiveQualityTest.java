@@ -9,9 +9,12 @@ public final class LiveQualityTest {
         count++;
     }
     public static void main(String[] args){
-        check(LiveQuality.request(17,0).contains("room_id=17&"));
-        check(LiveQuality.request(17,0).contains("&qn=10000&"));
-        check(LiveQuality.request(17,250).contains("&qn=250&"));
+        String mix="0123456789abcdef0123456789abcdef";
+        String path=LiveQuality.request(17,0,mix,1700000000L);
+        check(path.contains("room_id=17&")&&path.contains("&qn=10000&"));
+        check(path.contains("&w_rid=")&&path.contains("&wts=1700000000"));
+        check(path.contains("codec=0%2C1%2C2&")&&path.contains("format=0%2C1%2C2&")&&path.contains("platform=web&"));
+        check(LiveQuality.request(17,250,mix,1700000000L).contains("&qn=250&"));
         check(LiveQuality.index(10000)==0);
         check(LiveQuality.index(250)==2);
         check(LiveQuality.index(12345)==0);
@@ -19,7 +22,10 @@ public final class LiveQualityTest {
         check(LiveQuality.compatible("http_hls","avc"));
         check(LiveQuality.compatible("HLS","AVC1"));
         check(!LiveQuality.compatible("http_stream","avc"));
-        check(!LiveQuality.compatible("http_hls","hevc"));
+        check(LiveQuality.compatible("http_hls","hevc")&&LiveQuality.compatible("http_hls","av1"));
+        check(!LiveQuality.compatible("http_hls","unknown"));
+        check(LiveQuality.prefer(300,350,2,4)&&!LiveQuality.prefer(0,350,4,2));
+        check(!LiveQuality.prefer(300,300,2,4)&&LiveQuality.prefer(0,0,4,2));
         check(!LiveQuality.compatible(null,"avc"));
         check(!LiveQuality.compatible("http_hls",null));
         Map<Integer,String> names=Map.of(10000,"  原画  ",400,"蓝光",250,"超清",150,"高清",80,"流畅",2,"null");

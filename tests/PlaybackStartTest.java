@@ -75,6 +75,10 @@ public final class PlaybackStartTest {
             check(attempt.totalMs()==attempt.detailsMs()+attempt.sourceMs()+attempt.playerMs());
         }
         PlaybackStart old=new PlaybackStart(1,2);
+        old.firstFrame(335,718);
+        check(old.totalMs()==717&&old.playMs()==-1);
+        old.playing(52070);old.playing(71000);
+        check(old.playMs()==52069&&old.totalMs()==717);
         int[] revision={1},calls={0};
         old.sourceReady(()->{if(revision[0]==1)calls[0]++;});
         revision[0]++;old.historyReady();

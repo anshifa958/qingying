@@ -11,10 +11,12 @@ import java.util.*;
 final class Streams {
     static final String VIDEO="quality_video", WIFI="quality_wifi", MOBILE="quality_mobile";
     final NavigableMap<Integer,Track> videos=new TreeMap<>(Collections.reverseOrder());
+    // Preserve alternatives per actual tier. A receiver can support codecs the phone cannot.
+    final NavigableMap<Integer,List<Track>> variants=new TreeMap<>(Collections.reverseOrder());
     final List<Track> audios=new ArrayList<>();
     final Map<Integer,String> liveDirect=new HashMap<>();
     final Map<Integer,String> labels=new HashMap<>();
-    boolean live,local,progressive;
+    boolean live,local,progressive,protectedPlayback;
     long roomId;
     boolean liveOptionsDeclared;
     final NavigableSet<Integer> advertised=new TreeSet<>(Collections.reverseOrder());
@@ -53,7 +55,11 @@ final class Streams {
     }
     static final class Track {
         final int id,bps;
+        int width,height;
+        boolean noRelay;
         final String codec;
+        String encoding="",container="";
+        long liveBandwidth;
         final List<String> urls=new ArrayList<>();
         Track(int id,int bps,String codec){this.id=id;this.bps=bps;this.codec=codec;}
         String at(int i){return urls.get(Math.min(i,urls.size()-1));}
@@ -63,12 +69,44 @@ final class Streams {
         }
         static Track parse(JSONObject o,boolean episode){
             Track t=new Track(o.optInt("id"),o.optInt("bandwidth"),o.optString("codecs",""));
+            t.width=o.optInt("width");t.height=o.optInt("height");
+            t.noRelay=CastSource.unplayable(o);
             t.add(Clip.or(Clip.field(o,"baseUrl"),Clip.field(o,"base_url")),episode);
             JSONArray backup=o.optJSONArray("backupUrl");if(backup==null)backup=o.optJSONArray("backup_url");
             if(backup!=null)for(int i=0;i<backup.length()&&i<4;i++)t.add(backup.optString(i,""),episode);
             return t;
         }
-        int preference(){return codec.startsWith("avc")?4:codec.startsWith("hvc")||codec.startsWith("hev")?3:codec.startsWith("av01")?2:1;}
+        String family(){
+            if(!encoding.isEmpty())return encoding;
+            if(codec.startsWith("avc")||codec.equals("hls"))return "avc";
+            if(codec.startsWith("hvc")||codec.startsWith("hev"))return "hevc";
+            if(codec.startsWith("av01"))return "av1";
+            return codec;
+        }
+        int preference(){return switch(family()){case "avc"->4;case "hevc"->3;case "av1"->2;default->1;};}
+        String variant(){return id+"/"+family()+"/"+container;}
+    }
+    private void remember(Track t){
+        List<Track> group=variants.computeIfAbsent(t.id,k->new ArrayList<>());
+        for(int i=0;i<group.size();i++){
+            Track old=group.get(i);
+            if(old.variant().equals(t.variant())){
+                if(old.noRelay&&!t.noRelay||old.noRelay==t.noRelay&&t.bps>old.bps)group.set(i,t);
+                return;
+            }
+        }
+        group.add(t);
+    }
+    List<Track> choices(int qn){
+        List<Track> all=variants.get(qn);
+        if(all!=null)return all;
+        Track only=videos.get(qn);
+        return only==null?Collections.emptyList():Collections.singletonList(only);
+    }
+    Set<Integer> castTiers(){
+        TreeSet<Integer> tiers=new TreeSet<>(Collections.reverseOrder());
+        tiers.addAll(videos.keySet());tiers.addAll(variants.keySet());
+        return tiers;
     }
     String label(int id,boolean compact){
         if(local)return "本地";
@@ -77,7 +115,10 @@ final class Streams {
         return labels.getOrDefault(id,Quality.title(id));
     }
     static Streams resolve(Clip clip,int target)throws Exception{
-        if(clip.kind.equals("live"))return room(clip.aid,target);
+        return resolve(clip,target,new PlaybackLookup());
+    }
+    private static Streams resolve(Clip clip,int target,PlaybackLookup opening)throws Exception{
+        if(clip.kind.equals("live"))return room(clip.aid,target,(id,qn)->loadRoom(id,qn,opening));
         if(clip.kind.equals("local")){
             String scheme=Uri.parse(clip.uri).getScheme();
             if(!"content".equals(scheme)&&!"file".equals(scheme))throw new Bili.Problem("本机视频授权无效");
@@ -91,24 +132,21 @@ final class Streams {
             return s;
         }
         if(clip.cid<=0||clip.bv.isEmpty()&&clip.episodeId<=0)throw new Bili.Problem("未获取到视频分集，请重试");
-        boolean season=clip.episodeId>0;
-        String url=season?PlaybackPolicy.episodeRequest(clip.episodeId,clip.cid,target,false):
-            PlaybackPolicy.VIDEO+"?bvid="+Uri.encode(clip.bv)+"&cid="+clip.cid+"&qn="+(target==Quality.BEST?127:target)+"&fnver=0&fnval=4048&fourk=1";
-        JSONObject root=Bili.get(url);
-        JSONObject data=root.optJSONObject(season?"result":"data");
-        checkAccess(data,season);
+        if(clip.episodeId>0)return EpisodePlayback.load(clip,target,false,opening);
+        JSONObject root=playUrl(clip,target,false,opening);
+        JSONObject data=root.optJSONObject("data");
+        boolean protectedPlayback=onlineAccess(data,false,Session.active!=null);
         clip.noCast|=CastSource.restrictedSource(root)||CastSource.restrictedSource(data);
-        return parseTracks(data,season,clip.cid);
+        return parseTracks(data,false,clip.cid,protectedPlayback);
+    }
+    private static JSONObject playUrl(Clip clip,int qn,boolean mp4,PlaybackLookup opening)throws Exception{
+        return Bili.webPlayback(opening,(mix,now)->PlaybackPolicy.videoRequest(clip.bv,clip.cid,qn,mp4,mix,now));
     }
     static Streams cache(Clip clip,int quality)throws Exception{
         if(clip.noDownload)throw new Bili.Problem("此视频未开放缓存");
         boolean episode=clip.episodeId>0;
-        JSONObject nav=Bili.playerResponse("/x/web-interface/nav");
-        String mix;
-        try{mix=LiveDanmakuAuth.mixinKey(nav);}
-        catch(IllegalArgumentException invalid){throw new Bili.Problem("未获取到缓存请求参数，请重试");}
-        JSONObject root=Bili.get(CacheRequest.request(clip.bv,clip.aid,clip.cid,clip.episodeId,
-            quality,System.currentTimeMillis()/1000,mix));
+        JSONObject root=Bili.webRead((mix,now)->CacheRequest.request(clip.bv,clip.aid,clip.cid,clip.episodeId,
+            quality,now,mix));
         JSONObject data=root.optJSONObject(episode?"result":"data");
         checkAccess(data,episode);
         if(OfflineCache.restricted(data.optJSONObject("rights")))throw new Bili.Problem("此视频未开放缓存");
@@ -129,7 +167,11 @@ final class Streams {
         file.skips=file.skips.fallback(markers);return file;
     }
     static Streams parseTracks(JSONObject data,boolean season,long cid)throws Exception{
+        return parseTracks(data,season,cid,false);
+    }
+    static Streams parseTracks(JSONObject data,boolean season,long cid,boolean protectedPlayback)throws Exception{
         Streams s=new Streams();
+        s.protectedPlayback=protectedPlayback;
         if(season)s.skips=EpisodeSkips.read(data);
         if(data.optLong("last_play_cid")==cid)s.resumeMs=Math.max(0L,data.optLong("last_play_time"));
         s.duration=(int)(data.optLong("timelength")/1000L);
@@ -141,19 +183,25 @@ final class Streams {
         }
         JSONObject dash=data.optJSONObject("dash");
         if(dash!=null){
+            // An authenticated episode can contain several independent representations.
+            // Preserve per-track restrictions. CastHls also checks both original initialization
+            // segments before starting a server and rejects encrypted tracks.
+            boolean noRelay=CastSource.unplayable(dash)||CastSource.unplayable(data.optJSONObject("rights"))
+                ||(!protectedPlayback&&CastSource.unplayable(data));
             JSONArray videos=dash.optJSONArray("video"),audio=dash.optJSONArray("audio");
             MediaCodecList codecs=new MediaCodecList(MediaCodecList.REGULAR_CODECS);
             if(videos!=null)for(int i=0;i<videos.length();i++){
                 JSONObject rep=videos.optJSONObject(i);if(rep==null||rep.optInt("id")<1)continue;
-                Track t=Track.parse(rep,season);
+                Track t=Track.parse(rep,season);t.noRelay|=noRelay;
                 if(t.urls.isEmpty())continue;
+                if(CastHls.videoCodec(t.codec))s.remember(t);
                 if(!supported(codecs,rep,t.codec)){s.unsupported.add(t.id);continue;}
                 Track old=s.videos.get(t.id);
                 if(old==null||t.preference()>old.preference()||t.preference()==old.preference()&&t.bps>old.bps)s.videos.put(t.id,t);
             }
             if(audio!=null)for(int i=0;i<audio.length();i++){
                 JSONObject rep=audio.optJSONObject(i);if(rep==null)continue;
-                Track t=Track.parse(rep,season);
+                Track t=Track.parse(rep,season);t.noRelay|=noRelay;
                 if(!t.urls.isEmpty()&&t.codec.startsWith("mp4a"))s.audios.add(t);
             }
             s.audios.sort((l,r)->Integer.compare(r.bps,l.bps));
@@ -163,6 +211,7 @@ final class Streams {
             if(flat!=null&&flat.length()==1){
                 JSONObject entry=flat.getJSONObject(0);
                 Track t=new Track(data.optInt("quality",16),0,"mux");
+                t.noRelay=CastSource.unplayable(data)||CastSource.unplayable(entry);
                 t.add(entry.optString("url"),season);JSONArray spare=entry.optJSONArray("backup_url");
                 if(spare!=null)for(int i=0;i<spare.length();i++)t.add(spare.optString(i),season);
                 if(!t.urls.isEmpty())s.videos.put(t.id,t);
@@ -171,22 +220,57 @@ final class Streams {
         if(s.videos.isEmpty())throw new Bili.Problem(s.unsupported.isEmpty()?"暂无当前账号可播放的清晰度":"设备不支持此视频的编码");
         return s;
     }
-    static void checkAccess(JSONObject data,boolean episode)throws Bili.Problem{
+    static void checkEntitlement(JSONObject data,boolean episode)throws Bili.Problem{
         if(data==null)throw new Bili.Problem("暂无可用播放源");
-        if(data.optBoolean("is_drm")||data.optInt("is_drm")!=0)
-            throw new Bili.Problem("当前客户端不支持此受保护的片源");
         if(data.optInt("is_preview")!=0||data.optBoolean("is_preview"))
             throw new Bili.Problem(episode?"此剧集需要相应的观看权益":"当前账号没有此视频的完整播放权限");
-        if(data.optInt("code")!=0||data.optInt("error_code")!=0)
+        if(data.optInt("code")!=0||data.optInt("error_code")!=0||!Clip.field(data,"v_voucher").isEmpty())
             throw new Bili.Problem("平台未授权播放当前内容");
+    }
+    static boolean drm(JSONObject data){
+        return data!=null&&(data.optBoolean("is_drm")||data.optInt("is_drm")!=0);
+    }
+    // Only an authorized, signed-in online episode can use the platform DRM session.
+    // Direct MP4 and downloads stay strict. Relay checks the original tracks separately.
+    static boolean onlineAccess(JSONObject data,boolean episode,boolean loggedIn)throws Bili.Problem{
+        checkEntitlement(data,episode);
+        JSONObject dash=data.optJSONObject("dash"),rights=data.optJSONObject("rights");
+        if(rights!=null)checkEntitlement(rights,episode);
+        if(dash!=null)checkEntitlement(dash,episode);
+        if(!drm(data)&&!drm(dash)&&!drm(rights))return false;
+        if(!episode||!loggedIn||dash==null||dash.optJSONArray("video")==null||dash.optJSONArray("video").length()==0)
+            throw new Bili.Problem("当前客户端不支持此受保护的片源");
+        return true;
+    }
+    static void checkAccess(JSONObject data,boolean episode)throws Bili.Problem{
+        checkEntitlement(data,episode);
+        if(drm(data)||drm(data.optJSONObject("rights"))||drm(data.optJSONObject("dash")))
+            throw new Bili.Problem("当前客户端不支持此受保护的片源");
+    }
+    interface VideoSource {Streams load(Clip clip,int quality,boolean progressive)throws Exception;}
+    static Streams loadVideo(Clip clip,int quality,boolean progressive)throws Exception{
+        return progressive?mp4(clip,quality):resolve(clip,quality,null);
+    }
+    // A renewal uses one request for the actual track. A menu entry alone has no playable URL.
+    static Streams renewVideo(Clip clip,int selected,boolean progressive,VideoSource source)throws Exception{
+        Streams fresh=source.load(clip,selected,progressive);
+        Track track=fresh.videos.get(selected);
+        if(track==null||track.urls.isEmpty())throw new Bili.Problem("当前视频画质暂不可用");
+        return fresh;
+    }
+    static Streams renewCastVideo(Clip clip,int selected,boolean progressive)throws Exception{
+        Streams fresh=loadVideo(clip,selected,progressive);
+        for(Track track:fresh.choices(selected))if(!track.noRelay&&!track.urls.isEmpty())return fresh;
+        throw new Bili.Problem("当前投屏画质暂不可用");
     }
     /** Obtain the alternate format from the same account's player API. No CDN URL is rewritten. */
     static Streams mobile(Clip clip,int target)throws Exception{
-        Streams ceiling=mp4(clip,127);
+        PlaybackLookup opening=new PlaybackLookup();
+        Streams ceiling=mp4(clip,127,opening);
         int max=ceiling.videos.firstKey();
         if(target<=0||max<=target)return ceiling;
         int lower=Quality.floor(target,ceiling.advertised);
-        Streams choice=mp4(clip,lower>0?lower:target);
+        Streams choice=mp4(clip,lower>0?lower:target,opening);
         if(choice.videos.firstKey()<=target){
             ceiling.videos.putAll(choice.videos);
             ceiling.advertised.addAll(choice.videos.keySet());
@@ -200,12 +284,14 @@ final class Streams {
         return ceiling;
     }
     static Streams mp4(Clip clip,int q)throws Exception{
+        return mp4(clip,q,null);
+    }
+    private static Streams mp4(Clip clip,int q,PlaybackLookup opening)throws Exception{
         boolean episode=clip.episodeId>0;
         if(clip.cid<=0||!episode&&clip.bv.isEmpty())throw new Bili.Problem("当前视频不提供移动端播放格式");
-        String path=episode?PlaybackPolicy.episodeRequest(clip.episodeId,clip.cid,q,true):
-            PlaybackPolicy.VIDEO+"?bvid="+Uri.encode(clip.bv)+"&cid="+clip.cid+"&fnver=0&fnval=1&platform=html5&qn="+q;
-        JSONObject response=Bili.get(path);
-        JSONObject d=response.optJSONObject(episode?"result":"data");
+        if(episode)return EpisodePlayback.load(clip,q,true,opening);
+        JSONObject response=playUrl(clip,q,true,opening);
+        JSONObject d=response.optJSONObject("data");
         clip.noCast|=CastSource.restrictedSource(response)||CastSource.restrictedSource(d);
         return parseMp4(d,episode,clip.cid);
     }
@@ -217,6 +303,7 @@ final class Streams {
         if(list==null||list.length()!=1||!d.optString("format").startsWith("mp4"))throw new Bili.Problem("未提供兼容的移动端视频");
         JSONObject part=list.getJSONObject(0);
         Track track=new Track(d.optInt("quality",-1),0,"mux");
+        track.noRelay=CastSource.unplayable(d)||CastSource.unplayable(part);
         if(episode&&PlaybackPolicy.truncated(d.optLong("timelength"),part.optLong("length")))
             throw new Bili.Problem("当前线路未提供完整正片");
         track.add(Clip.field(part,"url"),episode);
@@ -246,10 +333,14 @@ final class Streams {
     }
     interface LiveSource {Streams load(long room,int quality)throws Exception;}
     static Streams loadRoom(long room,int quality)throws Exception{
-        return parseRoom(room,Bili.get(LiveQuality.request(room,quality)).getJSONObject("data"));
+        return loadRoom(room,quality,null);
     }
-    static Streams room(long room,int desired)throws Exception{
-        return room(room,desired,Streams::loadRoom);
+    private static Streams loadRoom(long room,int quality,PlaybackLookup opening)throws Exception{
+        return parseRoom(room,Bili.webPlayback(opening,(mix,now)->LiveQuality.request(room,quality,mix,now)).getJSONObject("data"));
+    }
+    static Streams castRoom(long room,int quality)throws Exception{
+        JSONObject data=Bili.webPlayback(new PlaybackLookup(),(mix,now)->LiveQuality.request(room,quality,mix,now)).getJSONObject("data");
+        return parseRoom(room,data,(name,width,height)->true);
     }
     static Streams room(long room,int desired,LiveSource source)throws Exception{
         return resolveLive(room,desired,source,null);
@@ -257,6 +348,27 @@ final class Streams {
     Streams changeLiveQuality(int desired,LiveSource source)throws Exception{
         if(!live||!advertised.contains(desired))throw new Bili.Problem("当前直播间未提供该画质");
         return resolveLive(roomId,desired,source,this);
+    }
+    // Fetch just the missing tier. The cast controller advances the ceiling, so
+    // retrying an advertised tier here would skip or duplicate its next attempt.
+    Streams castFallback(int desired,LiveSource source)throws Exception{
+        if(!live||!advertised.contains(desired))throw new Bili.Problem("当前直播间未提供该画质");
+        Streams fresh;
+        try{fresh=source.load(roomId,desired);}
+        catch(java.io.IOException error){
+            if(error instanceof Bili.Problem||Thread.currentThread().isInterrupted()
+                ||Quality.floor(desired,castTiers())<=0)throw error;
+            return this;
+        }
+        fresh.inheritLiveOptions(this);
+        return fresh;
+    }
+    /** One lookup for the current room and tier. Automatic recovery must not change quality. */
+    Streams renewLive(int selected,LiveSource source)throws Exception{
+        Streams fresh=source.load(roomId,selected);
+        fresh.inheritLiveOptions(this);
+        if(!fresh.videos.containsKey(selected))throw new Bili.Problem("当前直播画质暂不可用");
+        return fresh;
     }
     private static Streams resolveLive(long room,int desired,LiveSource source,Streams previous)throws Exception{
         Streams first=source.load(room,desired);
@@ -278,7 +390,30 @@ final class Streams {
         }
         for(Map.Entry<Integer,String> entry:previous.labels.entrySet())labels.putIfAbsent(entry.getKey(),entry.getValue());
     }
+    interface Decoder {boolean supports(String codec,int width,int height);}
+    private static boolean accelerated(String name,int width,int height){
+        String mime="av1".equals(name)?"video/av01":"video/hevc";
+        try{
+            for(android.media.MediaCodecInfo info:new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos()){
+                if(info.isEncoder())continue;
+                if(android.os.Build.VERSION.SDK_INT>=29){
+                    if(!info.isHardwareAccelerated())continue;
+                }else{
+                    String id=info.getName().toLowerCase(Locale.ROOT);
+                    if(!id.startsWith("omx.")||id.startsWith("omx.google.")||id.contains(".sw."))continue;
+                }
+                for(String type:info.getSupportedTypes())if(type.equalsIgnoreCase(mime)){
+                    android.media.MediaCodecInfo.VideoCapabilities caps=info.getCapabilitiesForType(type).getVideoCapabilities();
+                    if(caps!=null&&(width<=0||height<=0||caps.isSizeSupported(width,height)))return true;
+                }
+            }
+        }catch(RuntimeException ignored){}
+        return false;
+    }
     static Streams parseRoom(long room,JSONObject data)throws Bili.Problem{
+        return parseRoom(room,data,Streams::accelerated);
+    }
+    static Streams parseRoom(long room,JSONObject data,Decoder decoder)throws Bili.Problem{
         if(data.optInt("live_status")!=1)throw new Bili.Problem("主播暂未开播");
         JSONObject info=data.optJSONObject("playurl_info");
         JSONObject result=info==null?null:info.optJSONObject("playurl");
@@ -301,32 +436,52 @@ final class Streams {
                 JSONObject format=formats.optJSONObject(k);if(format==null)continue;
                 JSONArray codecs=format.optJSONArray("codec");
                 if(codecs!=null)for(int j=0;j<codecs.length();j++)
-                    s.addLiveCodec(g.optString("protocol_name"),format.optString("format_name"),codecs.optJSONObject(j));
+                    s.addLiveCodec(g.optString("protocol_name"),format.optString("format_name"),codecs.optJSONObject(j),decoder);
             }
         }
         if(s.videos.isEmpty())throw new Bili.Problem("此直播间暂未提供兼容的 HTTPS 播放流");
+        if(CastSource.unplayable(data)||CastSource.unplayable(info)||CastSource.unplayable(result))
+            for(List<Track> group:s.variants.values())for(Track t:group)t.noRelay=true;
         // Only use a direct stream when this response also supplies an HLS fallback at the same qn.
         s.liveDirect.keySet().retainAll(s.videos.keySet());
         return s;
     }
-    private void addLiveCodec(String protocol,String format,JSONObject codec){
+    Track liveAvc(int qn){
+        for(Track t:choices(qn))if("avc".equals(t.family()))return t;
+        return null;
+    }
+    private void addLiveCodec(String protocol,String format,JSONObject codec,Decoder decoder){
         if(codec==null)return;
         String name=codec.optString("codec_name");
         boolean direct="http_stream".equals(protocol)&&"flv".equals(format)&&"avc".equals(name);
         if(!direct&&!LiveQuality.compatible(protocol,name))return;
+        if(!"avc".equals(name)&&!"fmp4".equals(format)&&!("hevc".equals(name)&&"ts".equals(format)))return;
+        if(codec.optInt("drm")!=0||codec.optBoolean("drm")||drm(codec))return;
         int current=codec.optInt("current_qn");
         String base=codec.optString("base_url","");
         JSONArray hosts=codec.optJSONArray("url_info");
         if(current<=0||base.isEmpty()||hosts==null)return;
         Track track=new Track(current,0,direct?"flv":"hls");
+        track.encoding=name;track.container=format;
+        JSONObject meta=codec.optJSONObject("media_info");
+        if(meta!=null){
+            track.width=meta.optInt("width");track.height=meta.optInt("height");
+            track.liveBandwidth=meta.optLong("realtime_avg_bw");
+        }
+        track.noRelay=CastSource.unplayable(codec);
         for(int i=0;i<hosts.length();i++){
             JSONObject entry=hosts.optJSONObject(i);if(entry==null)continue;
             track.add(entry.optString("host","")+base+entry.optString("extra",""));
         }
         if(track.urls.isEmpty())return;
         if(direct){liveDirect.putIfAbsent(current,track.at(0));return;}
+        remember(track);
+        if(!name.startsWith("avc")&&!decoder.supports(name,track.width,track.height))return;
         // accept_qn advertises choices. Only current_qn owns these short-lived HLS addresses.
-        videos.putIfAbsent(current,track);
+        Track old=videos.get(current);
+        if(old==null||LiveQuality.prefer(track.liveBandwidth,old.liveBandwidth,track.preference(),old.preference())
+                ||name.equals("hevc")&&old.family().equals(name)&&format.equals("fmp4")&&track.liveBandwidth==old.liveBandwidth)
+            videos.put(current,track);
         JSONArray ids=codec.optJSONArray("accept_qn");
         int[] accepted=new int[ids==null?0:ids.length()];
         for(int i=0;i<accepted.length;i++)accepted[i]=ids.optInt(i);

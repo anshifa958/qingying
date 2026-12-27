@@ -151,14 +151,15 @@ final class FriendApi {
             batch=new Batch(r.optJSONArray("data"),count,page,false);
         }else{
             String path=ROOT+(fans?"followers":"followings")+"?vmid="+mid+suffix;
+            JSONObject response;
             if(!fans&&!term.isEmpty()){
                 TreeMap<String,String> args=new TreeMap<>();
                 args.put("vmid",mid);args.put("pn",""+page);args.put("ps",""+SIZE);
                 args.put("order","desc");args.put("order_type",order);args.put("name",term);
                 args.put("gaia_source","main_web");args.put("web_location","333.999");
-                path=ROOT+"followings/search?"+Bili.webQuery(args);
-            }
-            JSONObject data=Bili.get(path).getJSONObject("data");
+                response=Bili.webGet(ROOT+"followings/search",args);
+            }else response=Bili.get(path);
+            JSONObject data=response.getJSONObject("data");
             batch=new Batch(data.optJSONArray("list"),data.optInt("total",-1),page,fans);
         }
         if(!batch.users.isEmpty()&&!Thread.currentThread().isInterrupted()){

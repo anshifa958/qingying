@@ -12,6 +12,15 @@ final class HistoryRules {
     static boolean mayUpload(boolean logged,boolean enabled,Boolean paused,boolean recordedByUser){
         return logged&&enabled&&Boolean.FALSE.equals(paused)&&recordedByUser;
     }
+    /** Owned by the live player page, not by its changing sources or chat connections. */
+    static final class LiveVisit {
+        private boolean started;
+        boolean begin(long room,boolean playing,boolean output){
+            if(started||room<=0||!playing||!output)return false;
+            started=true;
+            return true;
+        }
+    }
     static boolean remoteWins(long local,long cloud,boolean pending){
         return cloud>local||cloud==local&&!pending&&local==0;
     }

@@ -98,10 +98,9 @@ final class LiveChat implements AutoCloseable {
         lookup=Bili.load(()->{
             try{
                 // The current endpoint requires WBI signing even for a read-only guest request.
-                JSONObject nav=Bili.raw("/x/web-interface/nav",owner,null);
-                String mixin=LiveDanmakuAuth.mixinKey(nav);
-                String path=LiveDanmakuAuth.requestPath(roomId,mixin,System.currentTimeMillis()/1000);
-                JSONObject response=Bili.raw(LiveDanmakuAuth.ticketUrl(path),owner,null);
+                if(owner!=Session.active)throw new Bili.Problem("登录状态已变化");
+                JSONObject response=Bili.webRead((mix,now)->
+                    LiveDanmakuAuth.ticketUrl(LiveDanmakuAuth.requestPath(roomId,mix,now)));
                 return Entry.read(response.optJSONObject("data"),index);
             }catch(Bili.Problem rejected){return new Entry(null,0,null,rejected.getMessage());}
         },entry->{

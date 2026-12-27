@@ -2,13 +2,50 @@ package dev.qingying.viewer;
 
 import android.content.*;
 import java.util.Collections;
+import org.json.JSONObject;
 
 /** A separate preference file exercises real opt-out migration without touching the lab's session. */
 final class HistoryLab {
     private final Lab lab;
     HistoryLab(Lab lab){this.lab=lab;}
+    /** Runs both from the lab app and the standalone Android protocol checks. */
+    static void liveHistory(Lab lab)throws Exception{
+        Lab.Fake api=new Lab.Fake();
+        Session user=new Session();
+        long room=4294967297L;
+        lab.check(!HistorySync.reportVisit(api,room,null,()->true),"No guest visit");
+        lab.check(!HistorySync.reportVisit(api,0,user,()->true),"No invalid room");
+        lab.check(!HistorySync.reportVisit(api,room,user,()->false),"History disabled");
+        api.paused=true;
+        lab.check(!HistorySync.reportVisit(api,room,user,()->true),"Platform paused");
+        api.paused=null;
+        lab.check(!HistorySync.reportVisit(api,room,user,()->true),"Unknown history setting");
+        api.paused=false;
+        int[] checks={0};
+        lab.check(!HistorySync.reportVisit(api,room,user,()->checks[0]++==0),"Account or preference changed during lookup");
+        api.down=true;
+        try{
+            HistorySync.reportVisit(api,room,user,()->true);
+            throw new AssertionError("Privacy lookup outage not detected");
+        }catch(java.io.IOException expected){lab.check(api.visits.get()==0,"Privacy failures never post");}
+        api.down=false;
+        lab.check(HistorySync.reportVisit(api,room,user,()->true)&&api.visits.get()==1&&api.sent.get()==0,
+            "Accepted live visit is independent of the progress outbox");
+        okhttp3.Request post=LiveRoomPost.entryRequest(room,"offline-check");
+        lab.check("POST".equals(post.method())&&"https://api.live.bilibili.com/xlive/web-room/v1/index/roomEntryAction?csrf=offline-check".equals(post.url().toString()),
+            "Exact live room entry endpoint and CSRF placement");
+        okio.Buffer data=new okio.Buffer();post.body().writeTo(data);
+        JSONObject body=new JSONObject(data.readUtf8());
+        lab.check(body.length()==2&&body.getLong("room_id")==room&&"pc".equals(body.getString("platform")),
+            "Only the canonical room and platform are in the live entry body");
+        try{LiveRoomPost.entryRequest(room,"");throw new AssertionError("Missing CSRF");}
+        catch(Bili.Problem expected){lab.check(true,"Missing CSRF blocked");}
+    }
+
     void verify(){
         lab.check("dev.qingying.viewer.lab".equals(lab.getPackageName()),"History fixture package");
+        try{liveHistory(lab);}
+        catch(Exception e){throw new AssertionError("Live history checks failed",e);}
         SharedPreferences fixture=lab.getSharedPreferences("history_migration_fixture",Context.MODE_PRIVATE);
         Context isolated=new ContextWrapper(lab){
             @Override public SharedPreferences getSharedPreferences(String name,int mode){

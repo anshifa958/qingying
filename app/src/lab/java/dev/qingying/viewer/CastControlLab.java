@@ -36,6 +36,8 @@ final class CastControlLab {
                 @Override public InputStream getInputStream(){
                     request=new String(sent.toByteArray(),UTF_8);
                     if(action==null)lab.check(request.startsWith("GET /api/tv.xml HTTP/1.1"),"Device description");
+                    else if(action.equals("GetProtocolInfo"))lab.check(request.startsWith("POST /caps HTTP/1.1")&&
+                        !request.contains("InstanceID")&&request.contains("ConnectionManager:1#GetProtocolInfo"),"Optional capability request");
                     else lab.check(request.startsWith("POST /api/"+PATH+" HTTP/1.1")&&
                         request.contains("SOAPAction: \""+SERVICE+"#"+action+"\""),"TV action "+action);
                     lab.check(!request.contains("Cookie:")&&!request.contains("Authorization:"),"No account headers");
@@ -52,11 +54,15 @@ final class CastControlLab {
         lab.check(description!=null,"Synthetic discovery reply");
         receiver.expect(null,"<root xmlns=\"urn:schemas-upnp-org:device-1-0\"><device><deviceType>"+Renderer.DEVICE+
             "</deviceType><friendlyName>客厅 &amp; 电视</friendlyName><serviceList><service><serviceType>"+SERVICE+
-            "</serviceType><controlURL>"+PATH+"</controlURL></service></serviceList></device></root>");
+            "</serviceType><controlURL>"+PATH+"</controlURL></service><service><serviceType>urn:schemas-upnp-org:service:ConnectionManager:1"+
+            "</serviceType><controlURL>/caps</controlURL></service></serviceList></device></root>");
         Renderer tv=Renderer.load(description,receiver);
         lab.check("客厅 & 电视".equals(tv.name),"Android parses legacy receiver description");
         try{tv.open(MEDIA+";%73essdata=x","测试","video/mp4");throw new AssertionError("Session in cast URI");}
         catch(IOException denied){lab.check(receiver.opened==1,"Private URL rejected before a request");}
+        receiver.expect("GetProtocolInfo","<Sink>http-get:*:video/hevc:*,http-get:*:video/av01:*</Sink>");
+        tv.readCapabilities();tv.readCapabilities();
+        lab.check(receiver.opened==2&&tv.advertises("hevc")&&tv.advertises("av1")&&!tv.advertises("avc"),"Read TV profile once");
         receiver.expect("SetAVTransportURI","");tv.open(MEDIA,"A & B","video/mp4");
         lab.check(receiver.request.contains("<CurrentURI>"+Renderer.escape(MEDIA)+"</CurrentURI>")&&
             receiver.request.contains("A &amp;amp; B"),"URI and nested DIDL title escaped");
@@ -108,6 +114,8 @@ final class CastControlLab {
         p.observe(new Renderer.Position(57,true),"PLAYING",60,34000);
         lab.check(!p.complete(60),"A seek or return from background breaks the sample pair");
         p.observe(new Renderer.Position(59,true),"PLAYING",60,37000);
+        p.observe(new Renderer.Position(59,true),"TRANSITIONING",60,38000);
+        lab.check(p.complete(60),"An end-of-track transition preserves confirmed playback");
         p.observe(new Renderer.Position(0,true),"STOPPED",60,40000);
         lab.check(p.complete(60),"Completed from confirmed playback near end");
         p.observe(Renderer.Position.OTHER,"STOPPED",60,43000);

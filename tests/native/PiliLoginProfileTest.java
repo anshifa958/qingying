@@ -4,6 +4,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.TreeMap;
 import okhttp3.FormBody;
 import okhttp3.Headers;
+import okhttp3.HttpUrl;
 
 /** Built-in mobile signing profile checks. Uses Android SDK stubs and cached lab BuildConfig only. */
 public final class PiliLoginProfileTest {
@@ -106,13 +107,38 @@ public final class PiliLoginProfileTest {
                 && "fixture-access".equals(l.get("access_key")) && l.size()==6 && l.containsKey("ts")
                 && l.get("sign").equals(recompute(l)),"App like form and signing profile");
 
-        for(AppPassport.Action action:new AppPassport.Action[]{AppPassport.Action.LIVE_FEED,AppPassport.Action.LIVE_AREA}){
-            TreeMap<String,String> live=fields(client.authorize(action,
-                    new FormBody.Builder().add("access_key","fixture-access").add("page","1").build(),attempt).fields);
+        HttpUrl target=HttpUrl.get(FeedSource.APP.request(0,webFields->{throw new AssertionError("Unexpected Web feed");}));
+        FormBody.Builder requestFields=new FormBody.Builder().add("access_key","fixture-access");
+        for(String name:target.queryParameterNames())requestFields.add(name,target.queryParameter(name));
+        AppPassport.Prepared rec=client.authorize(AppPassport.Action.FEED,requestFields.build(),attempt);
+        TreeMap<String,String> feed=fields(rec.fields);
+        HttpUrl authorized=AppPassport.query(target,rec.fields);
+        check("master".equals(authorized.queryParameter("channel"))&&"0".equals(authorized.queryParameter("disable_rcmd"))
+                &&Constants.statisticsApp.equals(authorized.queryParameter("statistics"))
+                &&authorized.queryParameterValues("statistics").size()==1,"Authorized feed preserves App metadata");
+        check(h.get("buvid").equals(rec.headers.get("buvid")) && !feed.containsKey("buvid")
+                && "android".equals(feed.get("device_name")), "Feed reuses login buvid in header only");
+        check("android_i".equals(feed.get("mobi_app"))&&"8430300".equals(feed.get("build"))
+                &&"android_i".equals(rec.headers.get("app-key"))&&FeedSource.AGENT.equals(rec.headers.get("User-Agent"))
+                &&"fixture-access".equals(feed.get("access_key"))&&feed.get("sign").equals(recompute(feed)),
+                "Recommendation profile independent from login");
+        for(AppPassport.Action action:new AppPassport.Action[]{AppPassport.Action.CAST,AppPassport.Action.LIVE_FEED,AppPassport.Action.LIVE_AREA,
+                AppPassport.Action.LIVE_TAGS,AppPassport.Action.SAVE_LIVE_TAGS}){
+            AppPassport.Prepared request=client.authorize(action,
+                    new FormBody.Builder().add("access_key","fixture-access").add("page","1").build(),attempt);
+            TreeMap<String,String> live=fields(request.fields);
             check("android".equals(live.get("mobi_app")) && "8430300".equals(live.get("build"))
+                    && "android".equals(request.headers.get("app-key")) && Constants.userAgentApp.equals(request.headers.get("User-Agent"))
                     && "fixture-access".equals(live.get("access_key")) && live.get("sign").equals(recompute(live)),
-                    "Authorized App live lists");
+                    "Authorized Android content profile "+action);
+            String expected=action==AppPassport.Action.LIVE_FEED?h.get("buvid"):null;
+            check(java.util.Objects.equals(expected,request.headers.get("buvid"))&&!live.containsKey("buvid"),
+                    "Only the live homepage reuses the login buvid in a header "+action);
         }
+        AppPassport.Prepared more=client.authorize(AppPassport.Action.LIVE_FEED,
+                new FormBody.Builder().add("access_key","fixture-access").add("page","2").build(),attempt);
+        check(rec.headers.get("buvid").equals(more.headers.get("buvid"))&&!fields(more.fields).containsKey("buvid"),
+                "Live pagination reuses the same device header as App recommendations");
         AppPassport.Prepared scan = client.authorize(AppPassport.Action.QR_CHECK,
                 new FormBody.Builder().add("access_key", "fixture-access").add("csrf", "fixture-csrf")
                         .add("disable_rcmd", "0").add("qrcode_key", "fixture-qr-key").build(), attempt);

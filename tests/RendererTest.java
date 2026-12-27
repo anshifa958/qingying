@@ -164,7 +164,7 @@ public final class RendererTest {
         mock.replies.add(packet(description("/control?x=1&y=%2F",SERVICE,null)));
         Renderer tv=load(DESC,mock);
         check(mock.requests.get(0).startsWith("GET /api/description.xml?x=%2B42 HTTP/1.1\r\n"),"Description GET");
-        for(String media:new String[]{"http://fixture.bilivideo.com/file.mp4","content://files/video","https://other.invalid/x",
+        for(String media:new String[]{"http://fixture.bilivideo.com/file.mp4?access_key=x","content://files/video","https://other.invalid/x",
                 "https://private@fixture.bilivideo.com/file.mp4","https://fixture.bilivideo.com/file.mp4#frag",
                 URL+"&access_key=x",URL+"&SeSSDaTa=x",URL+"&bili_jct=x",URL+"&mobile_access_key=x",URL+"&%44edeUserID=x"})
             reject(()->tv.open(media,"test","video/mp4"),"No credentials or unsupported sources");
@@ -275,6 +275,51 @@ public final class RendererTest {
         check(race.taken()&&mock.requests.size()==before+2,"Cleanup detects new media before stop");
         check(mock.closed==mock.targets.size()&&mock.replies.isEmpty(),"All guarded connections released");
     }
+    private static void switchRoute()throws Exception{
+        Receiver mock=new Receiver();
+        Renderer tv=parse(DESC,mock,description("/control?x=1&y=%2F",SERVICE,null));
+        String other=URL.replace("https://fixture.","http://alternate."),time="00:01:19";
+        Renderer.Control link=tv.new Control(URL,()->true);
+        mock.reply("SetAVTransportURI","");link.open("测试");
+        mock.position(URL,time);mock.reply("Play","");link.play();
+        String playing="<CurrentTransportState>PLAYING</CurrentTransportState>";
+        for(String state:new String[]{"STOPPED","PAUSED_PLAYBACK","NO_MEDIA_PRESENT","UNKNOWN"}){
+            mock.reply("GetTransportInfo","<CurrentTransportState>"+state+"</CurrentTransportState>");
+            check(link.replace(other,"测试",79,()->true)==Change.SKIPPED,"Do not override "+state);
+        }
+        mock.reply("GetTransportInfo",playing);mock.position(URL,"00:01:20");
+        check(link.replace(other,"测试",79,()->true)==Change.SKIPPED,"Recovered before move");
+        mock.reply("GetTransportInfo",playing);mock.position(null,time);
+        check(link.replace(other,"测试",79,()->true)==Change.SKIPPED,"Unverified TV must not be moved");
+        int before=mock.requests.size();
+        boolean[] wanted={true};
+        mock.reply("GetTransportInfo",playing);mock.position(URL,time);mock.reply("SetAVTransportURI","");
+        mock.connected=()->{if(mock.requests.size()==before+2)wanted[0]=false;};
+        reject(()->link.replace(other,"测试",79,()->wanted[0]),"Canceled before setting new URI");
+        check(mock.requests.size()==before+2,"No automatic command after intervention");
+        mock.connected=()->{};
+        int start=mock.requests.size();
+        mock.reply("GetTransportInfo",playing);mock.position(URL,time);mock.reply("SetAVTransportURI","");
+        mock.position(other,"00:00:00");mock.reply("Play","");
+        mock.position(other,"00:00:00");mock.reply("Seek","");
+        check(link.replace(other,"测试",79,()->true)==Change.RESUMED,"Same stream on backup");
+        check(value(mock.request(start+2,"SetAVTransportURI"),"CurrentURI").equals(other),"Preserve URL");
+        mock.request(start+4,"Play");
+        check(time.equals(value(mock.request(start+6,"Seek"),"Target")),"Resume at TV time");
+        mock.position(other,"00:01:20");check(link.position().matches,"New URL owns controller");
+        mock.reply("GetTransportInfo",playing);mock.position(URL,time);
+        check(link.replace(other+"2","测试",79,()->true)==Change.SKIPPED&&link.taken(),"Taken before change");
+        link.stop();
+        check(mock.closed==mock.targets.size()&&mock.replies.isEmpty(),"No stop or leaked socket after takeover");
+        Renderer.Control initial=tv.new Control(URL,()->true);
+        mock.reply("SetAVTransportURI","");initial.open("测试");
+        mock.position(URL,"00:00:00");mock.reply("Play","");initial.play();
+        mock.reply("GetTransportInfo",playing);mock.position(URL,"00:00:00");mock.reply("SetAVTransportURI","");
+        mock.position(other,"00:00:00");mock.reply("Play","");
+        check(initial.replace(other,"测试",0,()->true)==Change.RESUMED,"First frame recovery without seek");
+        mock.position(other,time);mock.reply("Stop","");initial.stop();
+        check(mock.closed==mock.targets.size()&&mock.replies.isEmpty(),"Stop only on the current URL");
+    }
     private static void limits()throws Exception{
         check(seconds("100:59:59")==363599&&seconds("0:00:00.01")==0,"Long and subsecond durations");
         for(String invalid:new String[]{"","-1:00:00","0:60:00","0:00:60","1:2:3","NOT_IMPLEMENTED","25","1234:01:00"})
@@ -291,7 +336,7 @@ public final class RendererTest {
             reject(()->Renderer.response(stream(response)),"Bad HTTP framing");
     }
     public static void main(String[] args)throws Exception{
-        discoveryAndAddresses();descriptions();controls();ownership();limits();
+        discoveryAndAddresses();descriptions();controls();ownership();switchRoute();limits();
         System.out.println("PASS "+checks+" DLNA discovery, device, transport, ownership and response checks (mock sockets only).");
     }
 }

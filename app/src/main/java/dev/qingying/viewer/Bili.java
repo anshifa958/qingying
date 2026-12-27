@@ -23,6 +23,10 @@ final class Bili {
     static final String API="https://api.bilibili.com", UA="QingYing/"+BuildConfig.VERSION_NAME+" (Android; independent client)";
     static final Handler MAIN=new Handler(Looper.getMainLooper());
     private static final ExecutorService POOL=Executors.newFixedThreadPool(7);
+    // Do not queue playback behind feed and comment requests.
+    private static final ExecutorService PLAYBACK=Executors.newFixedThreadPool(2);
+    private static final ExecutorService WEB_KEYS=Executors.newFixedThreadPool(2);
+    private static final Wbi GUEST_KEYS=new Wbi();
     interface Job<T>{T run()throws Exception;}
     interface Success<T>{void accept(T data);}
     interface Failure{void fail(String message);}
@@ -30,8 +34,11 @@ final class Bili {
     static class Problem extends IOException{Problem(String m){super(m);}}
     interface Decoder<T>{T read(InputStream in)throws IOException;}
     static <T> Future<?> load(Job<T> job,Success<T> ok,Failure fail){
+        return load(job,ok,fail,false);
+    }
+    static <T> Future<?> load(Job<T> job,Success<T> ok,Failure fail,boolean playback){
         Session owner=Session.active;
-        return POOL.submit(()->{
+        return (playback?PLAYBACK:POOL).submit(()->{
             if(owner!=null)bound.set(owner);
             try{T r=job.run();if(!Thread.currentThread().isInterrupted())MAIN.post(()->ok.accept(r));}
             catch(Exception e){
@@ -71,6 +78,48 @@ final class Bili {
           ||host.equals("api.vc.bilibili.com")||host.equals("message.bilibili.com");
     }
     static JSONObject caption(String address)throws IOException{return transfer(address,true,"application/json",null,null,false,ApiJson::read);}
+    private static String playbackReferer(String address){
+        String bv=Clip.find(address);
+        String ep=Uri.parse(address).getQueryParameter("ep_id");
+        return ep!=null&&ep.matches("[1-9][0-9]{0,17}")?PlaybackPolicy.url(Long.parseLong(ep)):
+            bv.isEmpty()?"https://www.bilibili.com/":"https://www.bilibili.com/video/"+bv;
+    }
+    static final class PlaybackUnavailable extends Problem{
+        PlaybackUnavailable(String message){super(message);}
+    }
+    private static void requireOk(int code)throws Problem{
+        if(code==403||code==412||code==429)throw new Problem("平台暂时限制了本次请求，请稍后再试");
+        if(code!=200)throw new Problem("服务暂不可用（"+code+"）");
+    }
+    static JSONObject playback(String path,PlaybackLookup opening)throws Exception{
+        return checked(playbackResponse(path,opening));
+    }
+    private static JSONObject playbackResponse(String path,PlaybackLookup opening)throws Exception{
+        if(opening==null)return playerResponse(path);
+        if(!PlaybackPolicy.initialRequest(path))throw new Problem("无效的播放地址请求");
+        boolean room=path.startsWith(LiveQuality.PLAY_INFO+"?");
+        Session owner=bound.get();
+        String address=room?path:API+path;
+        try{
+            JSONObject data=opening.get(()->{
+                if(owner!=Session.active)throw new Problem("登录状态已变化");
+                okhttp3.Request.Builder request=new okhttp3.Request.Builder().url(address)
+                    .header("User-Agent",UA).header("Accept","application/json");
+                if(!room)request.header("Origin",PlaybackPolicy.WEB_ORIGIN).header("Referer",playbackReferer(address));
+                if(owner!=null){
+                    if(!owner.checked(AppPassport.installed,AppGrant.now()))throw new Problem("请重新登录");
+                    request.header("Cookie",owner.cookies());
+                }
+                return request.build();
+            },(status,in)->{
+                if(status==404||status>=500&&status<=504)throw new PlaybackUnavailable("播放服务暂不可用（"+status+"）");
+                requireOk(status);
+                return ApiJson.read(in);
+            });
+            if(owner!=Session.active)throw new Problem("登录状态已变化");
+            return data;
+        }catch(SocketTimeoutException timeout){throw new Problem("获取播放地址超时，请检查网络");}
+    }
     private static <T> T transfer(String address,boolean asset,String accept,String body,Session auth,boolean appApi,Decoder<T> decoder)throws IOException{
         URL url=new URL(address);
         for(int round=0;round<3;round++){
@@ -81,19 +130,25 @@ final class Bili {
             try{
                 h.setConnectTimeout(7500);h.setReadTimeout(10000);h.setInstanceFollowRedirects(false);
                 if(!asset)h.setUseCaches(false);
-                h.setRequestProperty("User-Agent",appApi?Constants.userAgentApp:UA);
+                boolean phoneFeed=appApi&&"app.bilibili.com".equals(host)&&AppPassport.Action.FEED.path.equals(url.getPath())
+                    &&FeedSource.MOBILE.equals(Uri.parse(address).getQueryParameter("mobi_app"));
+                if(phoneFeed)FeedSource.appHeaders(h::setRequestProperty);
+                else{
+                    boolean androidClient=appApi||(!asset&&MobileQuery.usesAndroidProfile(url));
+                    h.setRequestProperty("User-Agent",androidClient?Constants.userAgentApp:UA);
+                }
                 h.setRequestProperty("Accept",accept);
                 h.setRequestProperty("Accept-Encoding","gzip");
                 if(appApi){
-                    h.setRequestProperty("env","prod");h.setRequestProperty("app-key","android");
+                    h.setRequestProperty("env","prod");
+                    if(!phoneFeed)h.setRequestProperty("app-key",Constants.APP_MOBILE);
+                    if("api.live.bilibili.com".equals(host)&&AppPassport.Action.LIVE_FEED.path.equals(url.getPath()))
+                        h.setRequestProperty("buvid",PiliSigner.buvid());
                     h.setRequestProperty("x-bili-trace-id",Constants.traceId);
                 }
                 if(PlaybackPolicy.playPath(url.getPath())){
-                    String bv=Clip.find(address);
-                    String ep=Uri.parse(address).getQueryParameter("ep_id");
-                    h.setRequestProperty("Origin","https://www.bilibili.com");
-                    h.setRequestProperty("Referer",ep!=null&&ep.matches("[1-9][0-9]{0,17}")?PlaybackPolicy.url(Long.parseLong(ep)):
-                        bv.isEmpty()?"https://www.bilibili.com/":"https://www.bilibili.com/video/"+bv);
+                    h.setRequestProperty("Origin",PlaybackPolicy.WEB_ORIGIN);
+                    h.setRequestProperty("Referer",playbackReferer(address));
                 }
                 if(auth!=null&&!asset&&(apiHost(host)||ChatApi.REPORT.equals(address))){
                     boolean profile=host.equals("api.bilibili.com")&&url.getPath().equals("/x/web-interface/nav")
@@ -122,8 +177,7 @@ final class Bili {
                 if(asset&&code>=300&&code<400&&h.getHeaderField("Location")!=null){
                     url=new URL(url,h.getHeaderField("Location"));continue;
                 }
-                if(code==403||code==412||code==429)throw new Problem("平台暂时限制了本次请求，请稍后再试");
-                if(code!=200)throw new Problem("服务暂不可用（"+code+"）");
+                requireOk(code);
                 InputStream raw=h.getInputStream();
                 try(InputStream in="gzip".equalsIgnoreCase(h.getContentEncoding())?new GZIPInputStream(raw):raw){
                     return decoder.read(in);
@@ -135,8 +189,27 @@ final class Bili {
         boolean catalogue=url.startsWith(MobileQuery.COLLECTION.endpoint+"?");
         return transfer(url.startsWith("/")?API+url:url,false,"application/json",body,session,false,in->ApiJson.read(in,catalogue));
     }
-    static JSONObject television(Clip clip,int quality)throws Exception{
-        return appApi(AppPassport.Action.CAST,API+CastSource.request(clip,quality));
+    static JSONObject television(Clip clip,int quality,PlaybackLookup lookup)throws Exception{
+        Session owner=bound.get();
+        if(owner!=Session.active)throw new Problem("登录状态已变化");
+        String path=API+CastSource.request(clip,quality);
+        String address=owner==null?path:owner.authorizeApi(AppPassport.installed,AppPassport.Action.CAST,path,AppGrant.now());
+        if(!address.startsWith(API+AppPassport.Action.CAST.path+"?"))throw new Problem("无效的投屏请求");
+        try{
+            // Only the platform API gets the signed query. No cookies, redirects or TV commands here.
+            JSONObject data=lookup.get(()->{
+                if(owner!=Session.active)throw new Problem("登录状态已变化");
+                if(owner!=null&&!owner.checked(AppPassport.installed,AppGrant.now()))throw new Problem("请重新登录");
+                return new okhttp3.Request.Builder().url(address).header("User-Agent",Constants.userAgentApp)
+                    .header("Accept","application/json").header("env","prod").header("app-key",Constants.APP_MOBILE)
+                    .header("x-bili-trace-id",Constants.traceId).build();
+            },(status,in)->{
+                requireOk(status);
+                return ApiJson.read(in);
+            });
+            if(owner!=Session.active)throw new Problem("登录状态已变化");
+            return data;
+        }catch(SocketTimeoutException timeout){throw new Problem("获取投屏地址超时，请检查网络");}
     }
     private static JSONObject appApi(AppPassport.Action type,String url)throws Exception{
         Session owner=bound.get();
@@ -189,14 +262,61 @@ final class Bili {
         return MobileVideo.subtitles(bound.get(),aid,cid);
     }
     static JSONObject playerInfo(String bv,long cid)throws Exception{
-        return get("/x/player/v2?bvid="+Uri.encode(bv)+"&cid="+cid).getJSONObject("data");
+        return webGet("/x/player/wbi/v2","bvid",bv,"cid",""+cid).getJSONObject("data");
     }
-    // Follow search uses a WBI endpoint.
-    static String webQuery(TreeMap<String,String> params)throws Exception{
-        String mix=LiveDanmakuAuth.mixinKey(playerResponse("/x/web-interface/nav"));
-        params.put("wts",Long.toString(System.currentTimeMillis()/1000));
-        String query=AppSign.canonical(params);
-        return query+"&w_rid="+AppSign.sign(query,mix);
+    private static Wbi keys(Session owner){return owner==null?GUEST_KEYS:owner.wbi;}
+    private static void current(Session owner)throws Problem{
+        if(owner!=Session.active)throw new Problem("登录状态已变化");
+    }
+    private static String fetchKey(Session owner)throws Exception{
+        current(owner);
+        JSONObject nav=raw("/x/web-interface/nav",owner,null);
+        current(owner);
+        try{return LiveDanmakuAuth.mixinKey(nav);}
+        catch(IllegalArgumentException missing){throw new PlaybackUnavailable("未获取到网页请求参数，请重试");}
+    }
+    static void warmWeb(){
+        Session owner=Session.active;
+        keys(owner).prepare(System.currentTimeMillis(),WEB_KEYS,()->fetchKey(owner));
+    }
+    private static <T> T signed(Session owner,PlaybackLookup opening,Wbi.Read<T> request,
+                                java.util.function.Predicate<T> rejected)throws Exception{
+        current(owner);
+        try{
+            return keys(owner).read(WEB_KEYS,()->fetchKey(owner),opening==null?()->12000L:opening::keyWaitMillis,
+                (mix,seconds)->{
+                    current(owner);
+                    T result=request.get(mix,seconds);
+                    current(owner);
+                    return result;
+                },rejected);
+        }catch(SocketTimeoutException timeout){
+            throw new Problem(opening!=null?"获取播放地址超时，请检查网络":"连接超时，请稍后重试");
+        }
+    }
+    private static boolean rejected(JSONObject root){
+        return Wbi.rejected(root.optInt("code",-1),Clip.or(Clip.field(root,"message"),Clip.field(root,"msg")));
+    }
+    static JSONObject webRead(Wbi.Read<String> path)throws Exception{
+        Session owner=bound.get();
+        return checked(signed(owner,null,(mix,now)->raw(path.get(mix,now),owner,null),Bili::rejected));
+    }
+    static JSONObject webGet(String endpoint,String... fields)throws Exception{
+        return webGet(endpoint,Wbi.fields(fields));
+    }
+    static JSONObject webGet(String endpoint,Map<String,String> fields)throws Exception{
+        return webRead((mix,now)->endpoint+"?"+Wbi.query(fields,mix,now));
+    }
+    static JSONObject webPlayback(PlaybackLookup opening,Wbi.Read<String> path)throws Exception{
+        return checked(webPlaybackResponse(opening,path));
+    }
+    static JSONObject webPlaybackResponse(PlaybackLookup opening,Wbi.Read<String> path)throws Exception{
+        return signed(bound.get(),opening,(mix,now)->playbackResponse(path.get(mix,now),opening),Bili::rejected);
+    }
+    // Sign the URL only. The caller performs exactly one POST, without retries.
+    static String webWriteUrl(Session actor,String endpoint,String... fields)throws Exception{
+        if(actor==null||actor!=bound.get())throw new Problem("请重新登录");
+        return signed(actor,null,(mix,now)->endpoint+"?"+Wbi.query(Wbi.fields(fields),mix,now),unused->false);
     }
     static JSONObject post(String path,String body,Session auth)throws Exception{
         if(!path.startsWith("/")||auth==null||auth!=Session.active)throw new Problem("请先登录");
@@ -221,8 +341,8 @@ final class Bili {
         }return list;
     }
     static List<Clip> feed(FeedSource source,int page)throws Exception{
-        String request=source.request(page);
-        JSONObject response=source==FeedSource.APP?checked(appApi(AppPassport.Action.FEED,request)):get(request);
+        JSONObject response=source==FeedSource.APP?checked(appApi(AppPassport.Action.FEED,source.request(page,null)))
+            :webRead((mix,now)->source.request(page,fields->Wbi.query(fields,mix,now)));
         return FeedCards.parse(source,response.optJSONObject("data"));
     }
     static List<Clip> popular(int pg)throws Exception{
@@ -235,19 +355,19 @@ final class Bili {
             JSONObject response=MobileData.read(MobileQuery.RANK,"order","all","pn","1","ps","100");
             return MobileData.videos(response.optJSONArray("data"),0);
         }
-        if(region>=0)return clips(get("/x/web-interface/ranking/v2?rid="+region+"&type=all").getJSONObject("data").optJSONArray("list"),0);
-        JSONObject j=get((region==-1?"/pgc/web/rank/list":"/pgc/season/rank/web/list")+"?season_type="+(-region)+"&day=3");
+        if(region>0)return clips(webGet("/x/web-interface/ranking/v2","rid",""+region,"type","all").getJSONObject("data").optJSONArray("list"),0);
+        JSONObject j=webGet(region==-1?"/pgc/web/rank/list":"/pgc/season/rank/web/list","season_type",""+(-region),"day","3");
         return clips(j.getJSONObject(region==-1?"result":"data").optJSONArray("list"),2);
     }
     private static JSONObject liveList(int page,int parent,int area)throws Exception{
         if(page<1)throw new IllegalArgumentException("page");
         SortedMap<String,String> p=new TreeMap<>();
-        p.put("actionKey","appkey");p.put("build","8430300");p.put("channel","master");
+        p.put("actionKey","appkey");p.put("build",Constants.APP_BUILD);p.put("channel","master");
         p.put("c_locale","zh_CN");p.put("device","android");p.put("device_name","android");p.put("device_type","0");
-        p.put("disable_rcmd","0");p.put("fnval","912");p.put("https_url_req","1");p.put("mobi_app","android");
+        p.put("disable_rcmd","0");p.put("fnval","912");p.put("https_url_req","1");p.put("mobi_app",Constants.APP_MOBILE);
         p.put("network","wifi");p.put("page",Integer.toString(page));
         p.put("platform","android");p.put("s_locale","zh_CN");p.put("scale","2");p.put("statistics",Constants.statisticsApp);
-        p.put("version","8.43.0");
+        p.put("version",Constants.APP_VERSION);
         if(parent>=0){
             p.put("area_id",""+area);p.put("parent_area_id",""+parent);p.put("sort_type","online");
             p.put("module_select","0");p.put("page_size","20");p.put("qn","0");p.put("tag_version","1");
@@ -273,7 +393,8 @@ final class Bili {
         }
         return clips(new JSONArray(rooms),1);
     }
-    private static final String LIVE_PROFILE="build=8430300&version=8.43.0&device=android&platform=android&mobi_app=android";
+    private static final String LIVE_PROFILE="build="+Constants.APP_BUILD+"&version="+Constants.APP_VERSION
+        +"&device=android&platform=android&mobi_app="+Constants.APP_MOBILE;
     private static LiveTags.Tag tag(JSONObject o,int parent){
         return new LiveTags.Tag(o.optInt("parent_id",parent),o.optInt("id",-1),Clip.plain(Clip.field(o,"name")),
             Clip.norm(Clip.field(o,"pic")),o.optBoolean("is_new")||o.optInt("is_new")==1);
@@ -345,7 +466,7 @@ final class Bili {
         // Some mobile details omit the collection itself. Only supplement that missing field.
         if(data.optLong("season_id")>0&&data.optJSONObject("ugc_season")==null){
             try{
-                JSONObject extra=get("/x/web-interface/wbi/view?bvid="+Uri.encode(bv)).getJSONObject("data");
+                JSONObject extra=webGet("/x/web-interface/wbi/view","bvid",bv).getJSONObject("data");
                 JSONObject season=extra.optJSONObject("ugc_season");
                 if(bv.equalsIgnoreCase(Clip.field(extra,"bvid"))&&season!=null&&season.optLong("id")==data.optLong("season_id"))
                     data.put("ugc_season",season);
@@ -378,10 +499,9 @@ final class Bili {
         }return r;
     }
     static SearchResults search(String term,int kind,int page,String filters)throws Exception{
-        // The international Android client has a dedicated article tab (type 6).
         String path=kind==0?"/x/v2/search?":"/x/v2/search/type?type="+SearchResults.TYPES[kind]+"&";
         String url=APP+path+"keyword="+Uri.encode(term)+"&pn="+page+"&ps=20"
-            +"&build=8230800&mobi_app=android_i&platform=android&highlight=1"+filters;
+            +"&build="+Constants.APP_BUILD+"&mobi_app="+Constants.APP_MOBILE+"&platform=android&highlight=1"+filters;
         SearchResults out=SearchResults.parse(get(url).getJSONObject("data"),kind,page,term);
         if(kind==0&&page==1&&filters.isEmpty())out.prioritize(term);
         return out;

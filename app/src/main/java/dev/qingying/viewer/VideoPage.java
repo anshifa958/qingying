@@ -1,5 +1,8 @@
 package dev.qingying.viewer;
 
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
+import android.animation.ValueAnimator;
 import android.app.*;
 import android.content.Context;
 import android.graphics.*;
@@ -49,6 +52,7 @@ final class VideoPage extends Page{
     private Clip shown;
     private VideoQueue shownQueue;
     private java.util.concurrent.Future<?> detailJob,recommendJob;
+    private boolean recommendationsPending;
     private static Clip playbackCopy(Clip input){
         Clip copy=Clip.decode(input.encode());copy.intro=input.intro;copy.explicitPage=input.explicitPage;
         return copy;
@@ -57,6 +61,7 @@ final class VideoPage extends Page{
     VideoPage(MainActivity a,Clip input,VideoQueue queue){
         super(a);this.queue=queue;
         clip=playbackCopy(input);plain=clip.kind.equals("live")||clip.kind.equals("local");
+        if(!"local".equals(clip.kind))Bili.warmWeb();
         LinearLayout column=col(a);addView(column,box(M,M));
         player=new NativePlayer(this);column.addView(player,lin(M,Math.round(a.getResources().getDisplayMetrics().widthPixels*9/16f)));
         belowPlayer=new FrameLayout(a);column.addView(belowPlayer,weight(M,0));
@@ -199,10 +204,10 @@ final class VideoPage extends Page{
         boolean collection=target.collection!=null&&target.collection==clip.collection;
         if(!collection&&!target.sameCatalogue(queue))return false;
         player.checkpoint(false);
-        player.closeOptions();player.casting.reset();
+        player.closeOptions();player.casting.beginItem();
         closeItemPanels();
         if(queue!=target)target.sequence.until=player.sequence.until;
-        queue=target;player.sequence=target.sequence;player.auto=true;
+        queue=target;player.sequence=target.sequence;player.auto=!player.casting.changingItem();
         clip=playbackCopy(queue.current());clip.collection=target.collection;
         comments.changeVideo();
         int requestId=++countRequest;
@@ -229,6 +234,8 @@ final class VideoPage extends Page{
         if(!switching&&content.getVisibility()!=INVISIBLE){info.removeAllViews();info.addView(busy(a),lin(M,dp(155)));}
         if(detailJob!=null)detailJob.cancel(true);
         if(recommendJob!=null)recommendJob.cancel(true);
+        recommendationsPending=false;
+        related.removeAllViews();
         detailed=false;
         int token=++detailGeneration;
         String bv=clip.bv;int requested=clip.page;
@@ -237,12 +244,11 @@ final class VideoPage extends Page{
             else showEpisode(false);
             return;
         }
-        detailJob=request(()->Bili.detail(bv),fresh->{
+        detailJob=playbackRequest(()->Bili.detail(bv),fresh->{
             if(ended||token!=detailGeneration)return;
             // A redirect still needs the episode catalogue. History cannot choose its destination.
             if(fresh.episodeId>0){
-                if(recommendJob!=null)recommendJob.cancel(true);
-                related.removeAllViews();loadEpisode(fresh.episodeId,token);return;
+                loadEpisode(fresh.episodeId,token);return;
             }
             boolean choosePart=PlaybackStart.historySelectsPart(lib.yes("resume"),clip.explicitPage,
                 requested,fresh.episodes.size());
@@ -250,14 +256,12 @@ final class VideoPage extends Page{
             else showVideo(fresh,requested,token,false,switching);
         },why->{
             if(token!=detailGeneration)return;
-            if(recommendJob!=null)recommendJob.cancel(true);
             if(clip.title.equals(clip.bv))clip.title="视频 "+bv;
             player.open();drawInfo();
             if(activeTab==1)comments.start();
             related.removeAllViews();related.addView(state(a,why,"重新加载详情",this::details),lin(M,dp(188)));
         });
         if(clip.cid>0)player.startSourceLookup(clip);
-        if(!switching)recommend();
     }
     private void showVideo(Clip fresh,int requested,int token,boolean choosePart,boolean switching){
         if(ended||token!=detailGeneration)return;
@@ -271,10 +275,11 @@ final class VideoPage extends Page{
         fresh.explicitPage=clip.explicitPage;
         clip=fresh;detailed=true;
         bindCollection();
+        recommendationsPending=true;
         // Enqueue the play URL before creator, follow, stats, recommendations and other page requests.
         if(choosePart){restore(fresh,saved);player.open();}else openKnownClip();
         commentCount(fresh.aid,fresh.replies);
-        drawInfo();if(switching)recommend();if(activeTab==1)comments.start();
+        drawInfo();if(activeTab==1)comments.start();
         if(!switching&&current()&&lib.yes("autoFull"))player.fullscreen(true);
     }
     private static void restore(Clip target,Clip saved){
@@ -292,7 +297,7 @@ final class VideoPage extends Page{
     }
     private void loadEpisode(long episode,int token){
         String account=lib.user;
-        detailJob=request(()->SeasonPage.linkedEpisode(account,episode),episodes->{
+        detailJob=playbackRequest(()->SeasonPage.linkedEpisode(account,episode),episodes->{
             if(ended||token!=detailGeneration)return;
             if(!account.equals(lib.user)){details();return;}
             if(queue==null||!queue.series()||!queue.account.equals(account)){
@@ -308,6 +313,7 @@ final class VideoPage extends Page{
             if(!changingEpisode&&clip.recorded>0&&clip.cid>0&&clip.episodeId==episode){
                 showEpisode(false);return;
             }
+            if(player.casting.changingItem())player.casting.reset();
             if(player.listening)player.stopListening();
             if(changingEpisode){
                 player.busy.setVisibility(GONE);player.alert.setText("剧集加载失败，点按重试");
@@ -448,8 +454,25 @@ final class VideoPage extends Page{
         final TextView title=multi(strong(text(a,"",16,ink)),expanded?20:1);
         final TextView date=text(a,"",12,muted),code=text(a,"",12,muted);
         final TextView description=multi(text(a,"",14,sub),300);
-        final LinearLayout counts=row(a),extra=col(a);
-        final Glyph arrow=icon(a,expanded?"up":"down",muted,15);
+        final LinearLayout counts=row(a);
+        final Glyph arrow=icon(a,"down",muted,15);
+        private final ValueAnimator disclosure=ValueAnimator.ofFloat(0,1);
+        private float fraction=expanded?1:0;
+        // Measure the text at its full size and reveal it from the top. Only the visible
+        // heights participate in layout, so the stats, actions and related videos move together.
+        private final class Reveal extends LinearLayout {
+            private int foldedHeight;
+            Reveal(int orientation,int foldedHeight){
+                super(VideoPage.this.a);setOrientation(orientation);setGravity(TOP|START);
+                this.foldedHeight=foldedHeight;
+            }
+            @Override protected void onMeasure(int w,int h){
+                super.onMeasure(w,h);
+                if(getOrientation()==HORIZONTAL&&title.getMaxLines()==1)foldedHeight=getMeasuredHeight();
+                int full=getMeasuredHeight(),from=Math.min(full,foldedHeight);
+                setMeasuredDimension(getMeasuredWidth(),from+Math.round((full-from)*fraction));
+            }
+        }
         final String[] names={"点赞","不喜欢","投币","收藏","分享","缓存"};
         final TextView[] labels=new TextView[names.length];
         final Glyph[] icons=new Glyph[names.length];
@@ -459,19 +482,39 @@ final class VideoPage extends Page{
         int bindId;
         Summary(){
             super(VideoPage.this.a);setOrientation(VERTICAL);
-            LinearLayout heading=row(a);pad(heading,12,0,7,0);
+            int lineHeight=title.getPaint().getFontMetricsInt(null);
+            int inset=Math.max(0,(ux(52)-lineHeight)/2);
+            title.setGravity(TOP|START);title.setPadding(0,inset,0,inset);
+            Reveal heading=new Reveal(HORIZONTAL,Math.max(ux(52),lineHeight));
+            heading.setBaselineAligned(false);pad(heading,12,0,7,0);
             heading.addView(title,weight(0,W));heading.addView(arrow,lin(ux(50),ux(52)));
             addView(heading,lin(M,W));
             LinearLayout stats=row(a);pad(stats,12,0,12,0);
             stats.addView(counts,lin(W,M));stats.addView(date,lin(W,M));
             online=text(a,"",12,muted);pad(online,6,0,0,0);stats.addView(online,weight(0,M));
             addView(stats,lin(M,ux(45)));
+            Reveal extra=new Reveal(VERTICAL,0);
             pad(extra,12,8,12,7);click(code,()->a.copy(clip.bv));extra.addView(code,lin(M,dp(22)));
             description.setLineSpacing(dp(4),1);extra.addView(description,lin(M,W));
             addView(extra,lin(M,W));extra.setVisibility(expanded?VISIBLE:GONE);
+            arrow.setRotation(180*fraction);
+            arrow.setContentDescription(expanded?"收起简介":"展开简介");
+            disclosure.setDuration(220);
+            disclosure.addUpdateListener(animation->{
+                fraction=(float)animation.getAnimatedValue();arrow.setRotation(180*fraction);
+                heading.requestLayout();extra.requestLayout();
+            });
+            disclosure.addListener(new AnimatorListenerAdapter(){
+                @Override public void onAnimationEnd(Animator animation){
+                    if(!expanded){title.setMaxLines(1);extra.setVisibility(GONE);}
+                }
+            });
             Runnable change=()->{
-                expanded=!expanded;title.setMaxLines(expanded?20:1);extra.setVisibility(expanded?VISIBLE:GONE);
-                arrow.style(expanded?"up":"down",muted);if(expanded)fade(extra);
+                expanded=!expanded;
+                arrow.setContentDescription(expanded?"收起简介":"展开简介");
+                if(disclosure.isStarted()){disclosure.reverse();return;}
+                if(expanded){title.setMaxLines(20);extra.setVisibility(VISIBLE);disclosure.start();}
+                else disclosure.reverse();
             };
             click(heading,change);click(stats,change);
             String[] ids={"thumb","dislike","coinFill","starSolid","share","cache"};
@@ -486,6 +529,10 @@ final class VideoPage extends Page{
                 actions.addView(action,weight(0,M));
             }
             addView(actions,lin(M,ux(127)));
+        }
+        @Override protected void onDetachedFromWindow(){
+            if(disclosure.isStarted())disclosure.end();
+            super.onDetachedFromWindow();
         }
         void bind(){
             boolean episode=clip.episodeId>0;
@@ -654,6 +701,9 @@ final class VideoPage extends Page{
         target.post(()->{if(episodes==target)target.smoothScrollTo(ux(255)*(clip.page-1),0);});
     }
     private boolean useQueue(){return queue!=null&&queue.canChoose();}
+    boolean castSequence(){
+        return useQueue()?(queue.collection!=null||queue.series()&&!queue.trailer()):clip.episodes.size()>1;
+    }
     boolean canChoose(){return !"live".equals(clip.kind)&&(useQueue()||clip.episodes.size()>1);}
     boolean hasNext(){return useQueue()?queue.hasNext():clip.page<clip.episodes.size();}
     boolean hasPrevious(){return useQueue()?queue.hasPrevious():clip.page>1;}
@@ -684,7 +734,11 @@ final class VideoPage extends Page{
     void part(int index){
         if(index<0||index>=clip.episodes.size()||pageGone())return;
         if(index==clip.page-1)return;
-        player.checkpoint(false);clip.select(index);clip.recorded=0;clip.explicitPage=true;drawParts();player.auto=true;player.open();player.note("第 "+(index+1)+" 集");viewers();
+        player.checkpoint(false);player.casting.beginItem();
+        clip.select(index);clip.recorded=0;clip.explicitPage=true;drawParts();
+        player.auto=!player.casting.changingItem();player.open();
+        if(!player.casting.changingItem())player.note("第 "+(index+1)+" 集");
+        viewers();
     }
     private void viewers(){
         long cid=clip.cid;String bv=clip.bv;online.setText("");
@@ -699,7 +753,14 @@ final class VideoPage extends Page{
         }
         Panels.options(a,"选集  "+clip.page+"/"+parts.length,parts,clip.page-1,this::part);
     }
-    void recommend(){
+    // Keep the related feed and its cover images off the network until playback is ready
+    // or has failed. A retry, seek or rebuffer must not fetch the feed again.
+    void playbackSettled(){
+        if(!recommendationsPending||ended)return;
+        recommendationsPending=false;
+        recommend();
+    }
+    private void recommend(){
         String bv=clip.bv;int token=detailGeneration;
         if(related.getChildCount()==0){
             View progress=busy(a);progress.setVisibility(INVISIBLE);related.addView(progress,lin(M,dp(77)));
