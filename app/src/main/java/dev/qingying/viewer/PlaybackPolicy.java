@@ -29,17 +29,18 @@ final class PlaybackPolicy {
         if(mp4)fields.put("platform","html5");else fields.put("fourk","1");
         return VIDEO+"?"+Wbi.query(fields,mix,now);
     }
-    static String signedEpisode(boolean ogv,long ep,long cid,long sid,long aid,String bv,int quality,
+    static String signedEpisode(String path,long ep,long cid,long sid,long aid,String bv,int quality,
                                 boolean mp4,String mix,long now){
+        if(!SEASON.equals(path)&&!CacheRequest.EPISODE.equals(path)&&!OGV.equals(path))throw new IllegalArgumentException();
         if(ep<=0||cid<=0||quality<0)throw new IllegalArgumentException();
         var fields=Wbi.fields("ep_id",""+ep,"cid",""+cid,"qn",""+(quality==Quality.BEST?127:quality),
             "fnver","0","fnval",mp4?"1":"4048","fourk","1","web_location","1315873");
         if(sid>0)fields.put("season_id",""+sid);
         if(aid>0)fields.put("avid",""+aid);
         if(bv!=null&&bv.matches("BV[A-Za-z0-9]{10}"))fields.put("bvid",bv);
-        if(ogv)fields.putAll(Wbi.fields("biz_type","ogv","scene","normal","from_client","BROWSER","app_id","100",
+        if(OGV.equals(path))fields.putAll(Wbi.fields("biz_type","ogv","scene","normal","from_client","BROWSER","app_id","100",
             "drm_tech_type","0","voice_balance","0"));
-        return (ogv?OGV:CacheRequest.EPISODE)+"?"+Wbi.query(fields,mix,now);
+        return path+"?"+Wbi.query(fields,mix,now);
     }
     // Only the exact playback endpoints may carry the session on a second connection.
     static boolean initialRequest(String path){
@@ -48,13 +49,6 @@ final class PlaybackPolicy {
             path.startsWith(LiveQuality.PLAY_INFO+"?"));
     }
     static boolean playPath(String path){return SEASON.equals(path)||VIDEO.equals(path)||OGV.equals(path)||CacheRequest.EPISODE.equals(path);}
-    // DASH and the complete muxed MP4 are representations of the same authorized web title.
-    // The mobile HTML5 endpoint can return a three-minute trailer even for an entitled viewer.
-    static String episodeRequest(long ep,long cid,int qn,boolean progressive){
-        if(ep<=0||cid<=0||qn<0)throw new IllegalArgumentException();
-        return SEASON+"?ep_id="+ep+"&cid="+cid+"&qn="+(qn==Quality.BEST?127:qn)
-            +"&fnver=0&fnval="+(progressive?1:4048)+"&fourk=1";
-    }
     // A stream's CDN signature is opaque. Reject account credentials even when a response
     // embeds a URL-encoded query. Do not decode and reconstruct the actual playback URL.
     private static final Pattern PRIVATE_QUERY=Pattern.compile(
@@ -70,13 +64,22 @@ final class PlaybackPolicy {
         return trustedCastMedia(address,episode)?address:"";
     }
     static boolean trustedCastMedia(String address,boolean episode){
-        return trustedMedia(address,episode,true);
+        return trustedMedia(address,episode,MediaUse.TV);
     }
     /** Phone playback and downloads remain HTTPS-only. */
     static boolean trustedMedia(String address,boolean episode){
-        return trustedMedia(address,episode,false);
+        return trustedMedia(address,episode,MediaUse.PLAYER);
     }
-    private static boolean trustedMedia(String address,boolean episode,boolean casting){
+    // Both UGC and episode DASH manifests contain video and audio from the same edge nodes.
+    static boolean trustedDash(String address,boolean episode){
+        return trustedMedia(address,episode,MediaUse.DASH);
+    }
+    private enum MediaUse { PLAYER, DASH, TV, MEDIA_REFERENCE }
+    // Only after an approved media entry: HLS references or CDN redirects.
+    static boolean mediaReference(String address){
+        return trustedMedia(address,false,MediaUse.MEDIA_REFERENCE);
+    }
+    private static boolean trustedMedia(String address,boolean episode,MediaUse use){
         if(address==null||address.isEmpty()||address.length()>16384)return false;
         try{
             URI uri=URI.create(address);
@@ -84,15 +87,18 @@ final class PlaybackPolicy {
             String query=uri.getQuery();
             if(query!=null&&PRIVATE_QUERY.matcher(query).find())return false;
             boolean secure="https".equals(uri.getScheme());
-            if(h==null||!(secure||casting&&"http".equals(uri.getScheme()))||uri.getRawUserInfo()!=null||uri.getRawFragment()!=null
+            if(h==null||!(secure||use==MediaUse.TV&&"http".equals(uri.getScheme()))||uri.getRawUserInfo()!=null||uri.getRawFragment()!=null
                 ||uri.getRawAuthority().endsWith(":")||uri.getRawPath().length()<2)return false;
             h=h.toLowerCase(Locale.ROOT);
             int port=uri.getPort();
             if(port==0||port>65535)return false;
             if(h.endsWith(".bilivideo.com")||h.endsWith(".bilivideo.cn")||h.endsWith(".bilibili.com")
                 ||h.endsWith(".bilivideo.net")||h.endsWith(".biliapi.net")||h.endsWith(".hdslb.com"))return true;
+            if(use==MediaUse.MEDIA_REFERENCE)return (port==-1||port==443)&&h.indexOf('.')>0
+                &&h.indexOf(':')<0&&!h.matches("[0-9.]+")&&!h.endsWith(".localhost")&&!h.endsWith(".local");
+            if(episode&&port==4483||use==MediaUse.DASH&&(port==4483||port==8082))
+                return h.matches("[a-z0-9-]+\\.edge\\.mountaintoys\\.cn");
             if(!episode)return false;
-            if(port==4483)return h.matches("[a-z0-9-]+\\.edge\\.mountaintoys\\.cn");
             return (port==-1||port==(secure?443:80))&&h.matches("upos-[a-z0-9-]+\\.solseed\\.cn");
         }catch(IllegalArgumentException ex){return false;}
     }

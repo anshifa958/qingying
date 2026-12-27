@@ -31,6 +31,19 @@ final class Bili {
     interface Success<T>{void accept(T data);}
     interface Failure{void fail(String message);}
     private static final ThreadLocal<Session> bound=new ThreadLocal<>();
+    // A cast is negotiated on a serial worker. Fetch a compatible file only after the
+    // already resolved tracks fail, using the same account and queue as phone playback.
+    static Streams castFile(Session owner,Clip clip,int qn)throws Exception{
+        if(owner!=Session.active)throw new InterruptedIOException();
+        Future<Streams> job=PLAYBACK.submit(()->{
+            if(owner!=Session.active)throw new InterruptedIOException();
+            if(owner!=null)bound.set(owner);
+            try{return Streams.mp4(clip,qn);}
+            finally{bound.remove();}
+        });
+        try{return job.get(6,TimeUnit.SECONDS);}
+        finally{if(!job.isDone())job.cancel(true);}
+    }
     static class Problem extends IOException{Problem(String m){super(m);}}
     interface Decoder<T>{T read(InputStream in)throws IOException;}
     static <T> Future<?> load(Job<T> job,Success<T> ok,Failure fail){
@@ -90,9 +103,6 @@ final class Bili {
     private static void requireOk(int code)throws Problem{
         if(code==403||code==412||code==429)throw new Problem("平台暂时限制了本次请求，请稍后再试");
         if(code!=200)throw new Problem("服务暂不可用（"+code+"）");
-    }
-    static JSONObject playback(String path,PlaybackLookup opening)throws Exception{
-        return checked(playbackResponse(path,opening));
     }
     private static JSONObject playbackResponse(String path,PlaybackLookup opening)throws Exception{
         if(opening==null)return playerResponse(path);

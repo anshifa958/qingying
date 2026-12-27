@@ -77,6 +77,7 @@ public final class CastHlsTest {
             ok(master.contains("1920x1080")&&master.contains("mp4a.40.2")&&!master.contains("http"));
             ok(get(dir+"audio.m3u8","GET",null,200).length>10);
             ok(get(dir+"a-init.mp4","GET",null,200).length==28);
+            ok(get(dir+"v-init.mp4","GET",null,200).length>0&&!r.streaming());
             ok(get(dir+"v0.m4s","HEAD",null,200).length==0&&!r.streaming());
             ok(Arrays.equals(get(dir+"v1.m4s","GET","bytes=2-4",206),new byte[]{20,21,22}));
             ok(!r.streaming());

@@ -59,6 +59,21 @@ public final class CastUpstreamTest {
         }
         System.out.println("PASS single-file MP4 relay and seek");
     }
+    static void originRanges(String prefix,OkHttpClient client)throws Exception{
+        for(String mode:List.of("short","whole")){
+            CastUpstream src=new CastUpstream(client,Headers.of(),List.of(prefix+mode),List.of(),
+                new PlaybackRoutes(),new PlaybackRoutes(),(url,at)->null);
+            try{
+                CastRelay.Resource mp4=src.mp4();mp4.prepare();
+                CastRelay.File file=mp4.get("stream.mp4");
+                check(file.size()==media.length,"Correct complete MP4 length");
+                ByteArrayOutputStream bytes=new ByteArrayOutputStream();
+                file.writer().copy(2732,64000,bytes);
+                check(Arrays.equals(bytes.toByteArray(),Arrays.copyOfRange(media,2732,66732)),"Whole or clipped range mismatch");
+            }finally{src.close();}
+        }
+        System.out.println("PASS bounded MP4 reads for full and clipped CDN responses");
+    }
     public static void main(String[] args)throws Exception{
         new Random(7).nextBytes(media);
         HttpServer server=HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);
@@ -71,12 +86,16 @@ public final class CastUpstreamTest {
             try{
                 String[] s=e.getRequestHeaders().getFirst("Range").substring(6).split("-");
                 int a=Integer.parseInt(s[0]),b=Integer.parseInt(s[1]);
+                if(name.equals("whole")){
+                    e.sendResponseHeaders(200,media.length);e.getResponseBody().write(media);return;
+                }
+                if(name.equals("short"))b=Math.min(b,a+10000);
                 e.getResponseHeaders().set("Content-Range","bytes "+a+"-"+b+"/"+media.length);
                 e.sendResponseHeaders(206,b-a+1);
                 OutputStream out=e.getResponseBody();
                 for(int i=a;i<=b;i+=30000){
                     out.write(media,i,Math.min(30000,b+1-i));out.flush();
-                    if(spare)continue;
+                    if(spare||name.equals("short"))continue;
                     if(name.equals("truncated"))break;
                     if(name.equals("blocked"))Thread.sleep(9000);
                     else Thread.sleep(i==300000?1250:100);
@@ -90,6 +109,7 @@ public final class CastUpstreamTest {
         try{
             String url="http://127.0.0.1:"+server.getAddress().getPort()+"/";
             muxed(url,client);
+            originRanges(url,client);
             for(String mode:List.of("slow","blocked","truncated"))run(mode,url,client);
             System.out.println("PASS HLS paced, interrupted and truncated byte transfers");
         }finally{server.stop(0);handlers.shutdownNow();client.connectionPool().evictAll();}

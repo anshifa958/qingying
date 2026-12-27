@@ -5,15 +5,16 @@ import java.util.*;
 
 /** A receiver needs a complete, muxed representation. Never send cookies or a DASH video-only track. */
 final class CastSource {
-    final String url,quality;
+    final String url,quality,codec;
     final List<String> urls;
     final int duration,qn;
-    private CastSource(List<String> urls,int qn,int duration){
+    private CastSource(List<String> urls,int qn,int duration,String codec){
+        this.codec=codec;
         this.urls=Collections.unmodifiableList(urls);url=urls.isEmpty()?"":urls.get(0);
         this.qn=qn;quality=qn>0?Quality.badge(qn):"原画";this.duration=duration;
     }
     boolean direct(){return !urls.isEmpty();}
-    static CastSource relayOnly(int duration){return new CastSource(Collections.emptyList(),0,Math.max(0,duration));}
+    static CastSource relayOnly(int duration){return new CastSource(Collections.emptyList(),0,Math.max(0,duration),"");}
     // A failed TV lookup says nothing about the independently opened phone stream.
     // No URL, token or quality from the rejected response is ever used for forwarding.
     static CastSource prepare(Clip c,int qn,int duration,boolean phoneOnly)throws Exception{
@@ -99,6 +100,6 @@ final class CastSource {
         }
         if(urls.isEmpty())throw new Bili.Problem("没有可用的直投地址");
         return new CastSource(urls,quality,(int)Math.min(Integer.MAX_VALUE,
-                (reported>0?reported:actual>0?actual:full)/1000));
+                (reported>0?reported:actual>0?actual:full)/1000),Streams.Track.muxFamily(data,file));
     }
 }

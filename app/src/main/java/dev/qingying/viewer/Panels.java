@@ -104,8 +104,53 @@ final class Panels {
     static void options(MainActivity a,String title,String[] items,int selected,IndexAction action){
         options(a,title,items,()->selected,action);
     }
-    static void options(MainActivity a,String title,String[] items,IntSupplier selection,IndexAction action){
-        if(a.isFinishing()||a.isDestroyed()||items.length==0)return;
+    static Dialog quality(MainActivity a,boolean live,String[] items,IntSupplier selection,IndexAction action){
+        return options(a,live?"直播画质":"选择画质",items,selection,action);
+    }
+    /** Anonymous live responses can advertise original quality while returning only
+     * a lower tier. Show the usable tracks immediately and check only untried tiers. */
+    static Dialog guestLive(VideoPage owner,Streams media,IntSupplier current,IndexAction select,
+                            Runnable defaults,java.util.function.BooleanSupplier active){
+        boolean cast=defaults==null;
+        Streams.LiveMenu menu=media.liveMenu(cast,current.getAsInt());
+        OptionRows rows=new OptionRows(new ArrayList<>());
+        List<Integer> ids=new ArrayList<>();
+        java.util.function.Consumer<SortedMap<Integer,String>> fill=options->{
+            ids.clear();rows.items.clear();
+            options.forEach((qn,label)->{ids.add(qn);rows.items.add(cast?label+"  转发":label);});
+            if(!cast)rows.items.add("");
+        };
+        fill.accept(menu.available());
+        Dialog d=options(owner.a,"直播画质",rows,()->{
+            if(!cast)rows.items.set(ids.size(),"默认画质  ·  "+LiveQuality.title(Streams.liveSetting(owner.lib))+"  ›");
+            return ids.indexOf(current.getAsInt());
+        },i->{
+            if(!active.getAsBoolean()||Session.active!=null)return;
+            if(i<ids.size())select.at(ids.get(i));else if(!cast)defaults.run();
+        });
+        if(d!=null&&!menu.missing().isEmpty()){
+            var task=owner.request(menu::verify,verified->{
+                if(!d.isShowing()||!active.getAsBoolean()||Session.active!=null||verified.equals(menu.available()))return;
+                fill.accept(verified);rows.refresh.run();
+            },ignored->{});
+            d.getWindow().getDecorView().addOnAttachStateChangeListener(new View.OnAttachStateChangeListener(){
+                public void onViewAttachedToWindow(View v){}
+                public void onViewDetachedFromWindow(View v){task.cancel(true);}
+            });
+        }
+        return d;
+    }
+    private static final class OptionRows {
+        final List<String> items;
+        Runnable refresh;
+        OptionRows(List<String> items){this.items=items;}
+    }
+    static Dialog options(MainActivity a,String title,String[] items,IntSupplier selection,IndexAction action){
+        return options(a,title,new OptionRows(Arrays.asList(items)),selection,action);
+    }
+    private static Dialog options(MainActivity a,String title,OptionRows rows,IntSupplier selection,IndexAction action){
+        List<String> items=rows.items;
+        if(a.isFinishing()||a.isDestroyed()||items.isEmpty())return null;
         boolean side=landscapePlayer(a),episodes=title.startsWith("选集");
         Dialog d=dialog(a,!side);LinearLayout body=side?col(a):sheet(a);
         boolean nested=d instanceof PlayerDialog;
@@ -123,8 +168,8 @@ final class Panels {
         int rowHeight=dp(episodes&&side?56:side?47:50);
         class OptionsAdapter extends BaseAdapter {
             int selected=selection.getAsInt();
-            public int getCount(){return items.length;}
-            public String getItem(int position){return items[position];}
+            public int getCount(){return items.size();}
+            public String getItem(int position){return items.get(position);}
             public long getItemId(int position){return position;}
             public View getView(int position,View old,ViewGroup parent){
                 TextView v;
@@ -137,16 +182,22 @@ final class Panels {
                     v.setBackgroundColor(side?CLEAR:surface);
                 }else v=(TextView)old;
                 boolean chosen=selected==position;
-                v.setText(items[position]+(chosen?"  ✓":""));
+                v.setText(getItem(position)+(chosen?"  ✓":""));
                 v.setTextColor(chosen?PINK:side?WHITE:ink);
                 v.setSelected(chosen);return v;
             }
         }
         OptionsAdapter adapter=new OptionsAdapter();
         list.setAdapter(adapter);
-        if(d instanceof PlayerDialog page){
-            page.update=()->{adapter.selected=selection.getAsInt();adapter.notifyDataSetChanged();};
-        }
+        rows.refresh=()->{
+            adapter.selected=selection.getAsInt();adapter.notifyDataSetChanged();
+            if(!side){
+                ViewGroup.LayoutParams params=list.getLayoutParams();
+                params.height=Math.min(a.getResources().getDisplayMetrics().heightPixels/2,(rowHeight+1)*items.size());
+                list.setLayoutParams(params);
+            }
+        };
+        if(d instanceof PlayerDialog page)page.update=rows.refresh;
         list.setOnItemClickListener((parent,view,position,id)->{
             if(d instanceof PlayerDialog page)page.owner.choose(page,()->action.at(position));
             else{d.dismiss();action.at(position);}
@@ -154,17 +205,18 @@ final class Panels {
         if(side){
             body.addView(list,weight(M,0));side(a,d,body,episodes);
         }else{
-            int usable=Math.min(a.getResources().getDisplayMetrics().heightPixels/2,(rowHeight+1)*items.length);
+            int usable=Math.min(a.getResources().getDisplayMetrics().heightPixels/2,(rowHeight+1)*items.size());
             body.addView(list,lin(M,usable));
             TextView cancel=label(a,nested?"返回":"取消",15,sub);click(cancel,d::dismiss);body.addView(cancel,lin(M,dp(54)));
             show(d,body,Math.min(a.getResources().getDisplayMetrics().widthPixels,dp(540)),W);
         }
         int selected=adapter.selected;
         if(selected>=0)list.post(()->{
-            if(!d.isShowing()||selected>=items.length)return;
+            if(!d.isShowing()||selected>=items.size())return;
             int below=(list.getHeight()-rowHeight)/2;
             if(selected*(rowHeight+1)>below)list.setSelectionFromTop(selected,Math.max(0,below));
         });
+        return d;
     }
     interface IndexAction{void at(int i);}
     static void later(MainActivity a,Clip c){

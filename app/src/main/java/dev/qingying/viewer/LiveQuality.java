@@ -11,7 +11,9 @@ final class LiveQuality {
     static final String DEFAULT="quality_live";
     static final String PLAY_INFO="https://api.live.bilibili.com/xlive/web-room/v2/index/getRoomPlayInfo";
     static final int[] IDS={10000,400,250,150,80};
-    static final String[] TITLES={"原画（可用最高）","蓝光 4M","超清 2M","高清","流畅"};
+    static final String[] TITLES={"原画","蓝光","超清","高清","流畅"};
+    private static final java.util.regex.Pattern RESOLUTION=java.util.regex.Pattern.compile(
+        "(?i)\\d{3,5}\\s*(?:p|[x×]\\s*\\d{3,5})|\\d+\\s*k(?!bps)");
     private LiveQuality(){}
 
     static String request(long room,int desired,String mix,long now){
@@ -24,20 +26,35 @@ final class LiveQuality {
         if(protocol==null||codec==null||!protocol.toLowerCase(Locale.ROOT).contains("hls"))return false;
         return codec.toLowerCase(Locale.ROOT).startsWith("avc")||"hevc".equals(codec)||"av1".equals(codec);
     }
-    // Compare values reported by the same room for the same qn. Missing bandwidth is not zero.
-    static boolean prefer(long candidate,long current,int candidateCompatibility,int currentCompatibility){
+    // Bandwidth only distinguishes two representations of the same codec at the same qn.
+    static boolean prefer(long candidate,long current,int candidatePreference,int currentPreference){
+        if(candidatePreference!=currentPreference)return candidatePreference>currentPreference;
         if(candidate>0&&current>0&&candidate!=current)return candidate<current;
-        if(candidate>0&&current<=0)return true;
-        if(candidate<=0&&current>0)return false;
-        return candidateCompatibility>currentCompatibility;
+        return candidate>0&&current<=0;
     }
     static String label(int qn,Map<Integer,String> labels){
         String desc=labels.get(qn);
         if(desc!=null&&!desc.trim().isEmpty()&&!"null".equalsIgnoreCase(desc.trim()))return desc.trim();
-        return qn==ORIGINAL?"原画":"画质 "+qn;
+        return title(qn);
     }
     static int index(int qn){for(int i=0;i<IDS.length;i++)if(IDS[i]==qn)return i;return 0;}
-    static String title(int qn){int i=index(qn);return qn==IDS[i]?TITLES[i]:label(qn,java.util.Collections.emptyMap());}
+    static String title(int qn){
+        int i=index(qn);
+        if(IDS[i]==qn)return TITLES[i];
+        return switch(qn){
+            case 15000->"2K";case 20000->"4K";case 25000->"4K 原画";case 30000->"杜比";
+            default->"画质 "+qn;
+        };
+    }
+    static String withSize(String name,int width,int height){
+        if(width<=0||height<=0||RESOLUTION.matcher(name).find())return name;
+        int shortSide=Math.min(width,height);
+        String size=switch(shortSide){
+            case 240,360,480,540,720,1080,1440,2160,4320->shortSide+"P";
+            default->width+"×"+height;
+        };
+        return size+" "+name;
+    }
     /** The preferred qn is a ceiling on metered connections, even for original-only broadcasts. */
     static int singleOption(Collection<Integer> actual,Set<Integer> offered,boolean unmeteredWifi){
         if(!unmeteredWifi||actual.size()!=1||offered.size()!=1)return -1;

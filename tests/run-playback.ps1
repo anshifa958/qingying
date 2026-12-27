@@ -18,7 +18,7 @@ foreach($module in @('com.squareup.okhttp3\okhttp\4.12.0','com.squareup.okio\oki
     $cp+=$jar.FullName
 }
 New-Item -ItemType Directory -Force -Path $output | Out-Null
-$playbackSources=@("PlaybackLookup","PlaybackStall","PlaybackRoutes","LiveQuality","Quality","CastHls","CastRelay","CastUpstream","CastLive","PlaybackPolicy","CacheRequest","Wbi","AppSign","Constants") | ForEach-Object {Join-Path $src "$_.java"}
+$playbackSources=@("PlaybackLookup","PlaybackStall","PlaybackRoutes","LiveQuality","Quality","CastHls","CastRelay","CastUpstream","CastLive","CastLiveTransfer","PlaybackPolicy","CacheRequest","Wbi","AppSign","Constants") | ForEach-Object {Join-Path $src "$_.java"}
 & "$Jdk\bin\javac.exe" --release 17 -proc:none -encoding UTF-8 -d $output -cp ($cp -join ';') @playbackSources "$PSScriptRoot\playback\PlaybackLookupTest.java" "$PSScriptRoot\playback\CastUpstreamTest.java" "$PSScriptRoot\playback\CastLiveTest.java"
 if($LASTEXITCODE){throw 'Playback test compilation failed.'}
 & "$Jdk\bin\java.exe" -Xmx128m -cp ($cp -join ';') dev.qingying.viewer.PlaybackLookupTest

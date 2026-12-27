@@ -45,6 +45,8 @@ final class PlaybackStallLab {
         }catch(IOException e){throw new AssertionError(e);}
         Clip clip=new Clip();clip.kind="local";clip.uri=LabVideos.BASE+"wide";clip.title="离线播放线路测试";
         page=new VideoPage(a,clip);page.player.release();
+        // The fixture opens locally, but the player under test reads a simulated HTTPS stream.
+        page.clip.kind="video";
         begin(Case.START);
     }
     private Response respond(Request req,Case test){

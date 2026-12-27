@@ -26,12 +26,15 @@ public final class PlaybackPolicyTest {
             &&dash.contains("fnval=4048")&&dash.contains("fourk=1")&&dash.contains("qn=127"),"signed ordinary lookup");
         test(initialRequest(mp4)&&mp4.contains("&w_rid=")&&mp4.contains("&fnval=1&")
             &&mp4.contains("platform=html5")&&mp4.contains("qn=64"),"signed compatibility MP4");
-        test(initialRequest(LiveQuality.request(15,400,mix,1700000000L)),"live lookup");
-        for(boolean ogv:new boolean[]{true,false}){
-            String url=signedEpisode(ogv,123,456,789,555,"BV1abcdefghj",80,false,mix,1700000000L);
-            test(initialRequest(url)&&playPath(url.split("\\?")[0])&&url.startsWith((ogv?OGV:CacheRequest.EPISODE)+"?"),"episode route");
+        for(int qn:LiveQuality.IDS){
+            String live=LiveQuality.request(15,qn,mix,1700000000L);
+            test(initialRequest(live)&&live.contains("&qn="+qn+"&"),"use configured live tier");
+        }
+        for(String api:new String[]{SEASON,CacheRequest.EPISODE,OGV}){
+            String url=signedEpisode(api,123,456,789,555,"BV1abcdefghj",80,false,mix,1700000000L);
+            test(initialRequest(url)&&playPath(api)&&url.startsWith(api+"?"),"episode route");
             test(url.contains("ep_id=123&")&&url.contains("cid=456&")&&url.contains("season_id=789&")
-                &&url.contains("w_rid=")&&url.contains("qn=80&")&&url.contains("biz_type=ogv")==ogv,"signed episode");
+                &&url.contains("w_rid=")&&url.contains("wts=1700000000&")&&url.contains("qn=80&")&&url.contains("biz_type=ogv")==api.equals(OGV),"signed episode");
         }
         for(String denied:new String[]{null,VIDEO,VIDEO+"/extra?q=1","//other.test"+VIDEO+"?cid=123",
                 LiveQuality.PLAY_INFO.replace(".com/",".com.other.test/")+"?room_id=1",
@@ -48,16 +51,17 @@ public final class PlaybackPolicyTest {
             "https://evil.test/?q="+link,"https://notbilibili.com/bangumi/play/ep123456","BV1abcdefghj","https://www.bilibili.com/bangumi/play/ss123456"})
             test(episode(bad)==0,"invalid link");
         for(int q:Quality.IDS){
-            String primary=episodeRequest(id,44565007785L,q,false),progressive=episodeRequest(id,44565007785L,q,true);
+            String primary=signedEpisode(SEASON,id,44565007785L,0,0,"",q,false,mix,1700000000L);
+            String progressive=signedEpisode(SEASON,id,44565007785L,0,0,"",q,true,mix,1700000000L);
             for(String path:new String[]{primary,progressive}){
                 test(initialRequest(path),"episode lookup");
                 test(playPath(path.split("\\?")[0]),"api header scope");
-                test(path.contains("ep_id=123456&cid=44565007785&qn="+(q==0?127:q)+"&"),"ids or quality");
+                test(path.contains("ep_id=123456&")&&path.contains("cid=44565007785&")&&path.contains("qn="+(q==0?127:q)+"&"),"ids or quality");
             }
             test(primary.contains("fnval=4048")&&!primary.contains("html5"),"primary");
             test(progressive.startsWith("/pgc/player/web/playurl?")&&progressive.contains("&fnval=1&")
-                &&progressive.endsWith("fourk=1")&&!progressive.contains("html5"),"complete episode MP4");
-            test(progressive.equals(primary.replace("&fnval=4048&","&fnval=1&")),"same episode and credentials scope");
+                &&progressive.contains("&fourk=1&")&&!progressive.contains("html5"),"complete episode MP4");
+            test(!progressive.split("&w_rid=")[1].equals(primary.split("&w_rid=")[1]),"format is included in episode signature");
         }
         test(!playPath("/pgc/player/web/playurl/html5"),"no trailer endpoint");
         test(!playPath("/pgc/player/web/playurl/html5/anything"),"unrelated url");
@@ -71,6 +75,15 @@ public final class PlaybackPolicyTest {
         for(String host:new String[]{"upos-test.solseed.cn","upos-x.solseed.cn:443","abc-1.edge.mountaintoys.cn:4483"}){
             String addr="https://"+host+"/switch.mp4?type=a%2Bb&x=A%3D";
             test(trustedMedia(addr,true),"episode origin");test(!trustedMedia(addr,false),"no broader scope");
+        }
+        for(int port:new int[]{4483,8082}){
+            String addr="https://xy-8.edge.mountaintoys.cn:"+port+"/clip.m4s?deadline=123";
+            test(trustedDash(addr,false)&&trustedDash(addr,true),"DASH primary or backup edge");
+            test(!trustedMedia(addr,false)&&!trustedCastMedia(addr,false),"limited to DASH tracks");
+            for(String bad:new String[]{addr.replace("https:","http:"),addr+"&access_key=fake",
+                    addr.replace(".edge.",".other."),addr.replace(".cn:",".cn.test:"),
+                    addr.replace(":"+port,":8081"),addr.replace("xy-8.",""),addr+"#bad"})
+                test(!trustedDash(bad,false)&&!trustedDash(bad,true),"invalid DASH edge");
         }
         for(String bad:new String[]{null,"","https://example.com/path","https://foo.bilivideo.com.evil.test/path",
             "https://a.bilivideo.com@evil.test/path","https://evil.test@a.bilivideo.com/path","https://evil.test\\@a.bilivideo.com/path",

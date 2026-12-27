@@ -249,7 +249,7 @@ final class CastController {
         lookup=p.owner.request(()->{
             search.discover(device->Bili.MAIN.post(()->{
                 if(!current(token)||discovery!=search||pending!=null)return;
-                hint.setText(p.live?"选择电视后，由手机转发当前直播。":"选择电视后按当前画质播放，直投不可用时尝试手机转发。");
+                hint.setText(p.live?"选择电视后，由手机转发当前直播。":"按当前画质投屏，必要时由手机转发。");
                 addDevice(device);
             }));return true;
         },done->{
@@ -484,43 +484,45 @@ final class CastController {
     private String qualityLabel(int qn){return p.live?castMedia.label(qn,true):Quality.badge(qn);}
     private void qualityMenu(){
         if(!active()||busy||replacing||qualityDialog!=null||dialog!=null)return;
-        java.util.List<Integer> items=p.live?new java.util.ArrayList<>(castMedia.advertised)
-            :CastStreams.choices(p,castMedia,source.qn);
-        if(p.live){
-            for(int id:castMedia.castTiers())if(!items.contains(id))items.add(id);
-            items.sort(java.util.Collections.reverseOrder());
+        if(p.live&&p.identity==null&&Session.active==null){
+            Streams room=castMedia;
+            watchQualityDialog(Panels.guestLive(p.owner,room,this::actualQuality,qn->{
+                if(qn!=actualQuality())selectQuality(qn);
+            },null,()->active()&&castMedia==room));
+            return;
         }
-        if(items.isEmpty()){message("暂无其他可用画质");return;}
-        Dialog d=Panels.dialog(a,true);qualityDialog=d;
-        LinearLayout body=Panels.sheet(a);
-        body.addView(strong(label(a,"投屏清晰度",16,ink)),lin(M,dp(42)));
-        ScrollView sc=scroll(a);LinearLayout entries=col(a);sc.addView(entries);
-        for(int id:items){
-            boolean selected=id==actualQuality();
-            String label=qualityLabel(id)+(id!=source.qn||selected&&relay!=null?"  转发":"");
-            TextView entry=label(a,label+(selected?"  ✓":""),15,selected?PINK:ink);
-            entry.setSelected(selected);entry.setBackgroundColor(surface);
-            click(entry,()->{d.dismiss();if(!selected)changeQuality(id,false);});
-            entries.addView(entry,lin(M,dp(51)));
-        }
-        body.addView(sc,lin(M,Math.min(dp(51)*items.size(),a.getResources().getDisplayMetrics().heightPixels/2)));
-        TextView cancel=label(a,"取消",15,sub);click(cancel,d::dismiss);body.addView(cancel,lin(M,dp(51)));
-        d.setOnDismissListener(x->{if(qualityDialog==d)qualityDialog=null;});
-        Panels.show(d,body,Math.min(dp(500),a.getResources().getDisplayMetrics().widthPixels),W);
+        var planned=castStreams.plan(p,device,castMedia,source,Integer.MAX_VALUE,java.util.Collections.emptySet(),"");
+        var options=CastStreams.qualityOptions(castMedia,planned,actualQuality(),relay!=null);
+        var ids=new java.util.ArrayList<>(options.keySet());
+        Dialog d=Panels.quality(a,p.live,options.values().toArray(new String[0]),()->ids.indexOf(actualQuality()),i->{
+            int id=ids.get(i);
+            if(active()&&id!=actualQuality())selectQuality(id);
+        });
+        watchQualityDialog(d);
     }
-    private void changeQuality(int qn,boolean automatic){
-        if(!p.live){changeQuality(qn,automatic,null);return;}
+    private void watchQualityDialog(Dialog d){
+        if(d==null)return;
+        qualityDialog=d;
+        d.setOnDismissListener(x->{if(qualityDialog==d)qualityDialog=null;});
+    }
+    private void selectQuality(int qn){
         if(!active()||busy||replacing||changing||renewal!=null)return;
-        int token=connection;
         Streams previous=castMedia;
-        busy=true;render();message("正在获取直播画质…");
-        renewal=p.owner.playbackRequest(()->previous.changeLiveQuality(qn,Streams::castRoom),fresh->{
-            if(token!=connection)return;
+        // Progressive playback can list tiers that only have a URL after selection.
+        if(!p.live&&(!previous.progressive||qn==source.qn||previous.videos.containsKey(qn))){
+            changeQuality(qn,false,null);return;
+        }
+        int token=connection,item=itemToken;
+        Clip clip=Clip.decode(castingClip.encode());
+        busy=true;render();message("正在获取画质…");
+        renewal=p.owner.playbackRequest(()->previous.live?previous.changeLiveQuality(qn,Streams::castRoom)
+            :Streams.renewCastVideo(clip,qn,true),fresh->{
+            if(token!=connection||item!=itemToken)return;
             renewal=null;busy=false;render();
-            if(!fresh.castTiers().contains(qn)){message("直播间未返回该画质，已保留原画质");return;}
+            if(!fresh.castTiers().contains(qn)){message("未返回该画质，已保留原画质");return;}
             changeQuality(qn,false,fresh);
         },error->{
-            if(token!=connection)return;
+            if(token!=connection||item!=itemToken)return;
             renewal=null;busy=false;render();message("未能获取该画质，已保留原画质");
         });
     }
@@ -555,6 +557,7 @@ final class CastController {
         if(account!=Session.active||!sameClip(castingClip)){end(true,false);return;}
         CastSource direct=source;
         Streams media=refresh!=null?refresh:castMedia;
+        if(media!=castMedia&&media.progressive&&castMedia.progressive)media.advertised.addAll(castMedia.advertised);
         boolean renewing=automatic&&refresh!=null&&refresh!=castMedia&&qn==actualQuality()&&!rejected.contains(selectedVariant);
         var choices=castStreams.plan(p,device,media,direct,qn,
             automatic?rejected:java.util.Collections.emptySet(),renewing?selectedVariant:"");
@@ -621,6 +624,10 @@ final class CastController {
         if(refreshedRelay){relayUnavailable();return;}
         refreshedRelay=true;
         int token=connection,quality=relayQuality,action=interaction;
+        if(selectedVariant.equals(CastStreams.fileKey(quality))){
+            changeQuality(quality,true,castMedia);
+            return;
+        }
         CastRelay old=relay;
         Clip clip=Clip.decode(castingClip.encode());
         Streams previous=castMedia;

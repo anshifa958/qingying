@@ -45,6 +45,8 @@ final class PlaybackStart {
     long playMs(){return started<0?-1:started-opened;}
     long totalMs(){return rendered-opened;}
     long detailsMs(){return requested-opened;}
+    long elapsedMs(long now){return Math.max(0,now-opened);}
+    long waitingMs(long now){return Math.max(0,now-requested);}
     long sourceMs(){return preparing-requested;}
     long playerMs(){return rendered-preparing;}
 }

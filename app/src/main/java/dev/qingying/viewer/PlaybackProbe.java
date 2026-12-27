@@ -12,7 +12,7 @@ import okio.BufferedSource;
 @androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
 final class PlaybackProbe implements PlaybackStall.Probe {
     private static final int SAMPLE=4096,MAX_PLAYLIST=64*1024;
-    static final long TIMEOUT_MS=2600;
+    static final long TIMEOUT_MS=PlaybackStall.PROBE_TIMEOUT_MS;
     private static final ExecutorService WORKERS=Executors.newFixedThreadPool(2,r->{
         Thread t=new Thread(r,"media-probe");t.setDaemon(true);return t;
     });

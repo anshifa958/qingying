@@ -25,29 +25,51 @@ final class CastStreams {
         if(v==null||v.noRelay||v.urls.isEmpty())return null;
         if(p.live)return p.media!=null&&p.media.roomId==data.roomId&&"hls".equals(v.codec)?new Pair(v,null):null;
         if("mux".equals(v.codec))return data.protectedPlayback?null:new Pair(v,null);
-        if(audio<0||audio>=data.audios.size())return null;
-        Streams.Track a=data.audios.get(audio);
-        if(a.noRelay||a.urls.isEmpty()||!a.codec.startsWith("mp4a")||!CastHls.videoCodec(v.codec))return null;
-        return new Pair(v,a);
+        if(!CastHls.videoCodec(v.codec))return null;
+        Streams.Track a=audioTrack(data,audio);
+        return a==null?null:new Pair(v,a);
     }
-    static List<Integer> choices(NativePlayer player,Streams media,int direct){
-        Set<Integer> result=new TreeSet<>(Collections.reverseOrder());
-        if(direct>0)result.add(direct);
-        if(media!=null)for(int id:media.castTiers())for(Streams.Track track:media.choices(id))
-            if(tracks(player,media,track)!=null){result.add(id);break;}
-        return new ArrayList<>(result);
+    private static boolean usableAudio(Streams.Track track){
+        return !track.noRelay&&!track.urls.isEmpty()&&track.codec.matches("mp4a[.0-9]{0,16}");
     }
-    record Choice(int qn,String key,int rank,java.util.function.Supplier<CastRelay> factory){
+    static Streams.Track audioTrack(Streams media,int preferred){
+        if(preferred>=0&&preferred<media.audios.size()&&usableAudio(media.audios.get(preferred)))return media.audios.get(preferred);
+        for(Streams.Track track:media.audios)if(usableAudio(track))return track;
+        return null;
+    }
+    static SortedMap<Integer,String> qualityOptions(Streams media,List<Choice> planned,int current,boolean relaying){
+        // The active route can differ from the first candidate after a receiver fallback.
+        SortedMap<Integer,Boolean> routes=new TreeMap<>(Collections.reverseOrder());
+        for(Choice choice:planned)routes.merge(choice.qn(),!choice.direct(),(a,b)->a&&b);
+        // A receiver that refused direct playback is already on its working fallback.
+        routes.put(current,relaying);
+        if(media.live){
+            for(int id:media.castTiers())routes.putIfAbsent(id,true);
+            for(int id:media.advertised)routes.putIfAbsent(id,true);
+        }else if(media.progressive&&!media.protectedPlayback){
+            for(int id:media.advertised)if(!media.videos.containsKey(id))routes.putIfAbsent(id,true);
+        }
+        SortedMap<Integer,String> titles=new TreeMap<>(Collections.reverseOrder());
+        routes.forEach((id,forward)->titles.put(id,media.label(id,false)+(forward?"  转发":"")));
+        return titles;
+    }
+    record Choice(int qn,String key,String family,int rank,java.util.function.Supplier<CastRelay> factory){
         boolean direct(){return factory==null;}
     }
     static final String DIRECT="direct";
+    static Choice direct(CastSource source){
+        return new Choice(source.qn,DIRECT,source.codec,4,null);
+    }
     static int rank(boolean live,Streams.Track track,boolean announced){
-        // The codec is a tie-breaker within a tier. TS is the widely supported HLS container.
-        return (announced?100:0)+track.preference()*10+(live&&"ts".equals(track.container)?1:0);
+        return (announced?2:0)+(live&&"ts".equals(track.container)?1:0);
     }
     static void sort(List<Choice> entries,String preferred){
+        // Never trade a higher tier for direct playback. At the same tier try direct
+        // before relaying, even if the TV API didn't identify the MP4 codec.
         entries.sort(Comparator.comparingInt(Choice::qn)
-            .thenComparingInt(c->c.key().equals(preferred)?1000:c.rank()).reversed());
+            .thenComparing(Choice::direct)
+            .thenComparingInt(c->Streams.Track.preference(c.family()))
+            .thenComparingInt(c->c.key().equals(preferred)?5:c.rank()).reversed());
     }
     // A room can supply URLs for original and 2M but only advertise 4M. Fetch the
     // missing tier after the original fails, before attempting the existing 2M URL.
@@ -63,20 +85,54 @@ final class CastStreams {
         tiers.removeIf(id->id>ceiling||id<pending);
         return tiers;
     }
+    static String fileKey(int id){return id+"/file";}
+    // One lazy lookup per negotiation. A lower result stays at its actual tier, behind
+    // the normal candidates for that tier. Opening the quality menu makes no request.
+    static final class CompatibleFile {
+        private boolean tried;
+        private Streams.Track file;
+        Streams.Track at(int id,int duration,Bili.Job<Streams> request){
+            if(!tried){
+                tried=true;
+                try{
+                    Streams media=request.run();
+                    if(!media.progressive||media.protectedPlayback||media.videos.size()!=1
+                        ||media.duration<=0||PlaybackPolicy.truncated(duration*1000L,media.duration*1000L))return null;
+                    Streams.Track candidate=media.videos.firstEntry().getValue();
+                    if(candidate.id<=id&&"mux".equals(candidate.codec)&&!candidate.noRelay&&!candidate.urls.isEmpty())
+                        file=candidate;
+                }catch(InterruptedException stopped){Thread.currentThread().interrupt();}
+                catch(Exception unavailable){return null;}
+            }
+            return file!=null&&file.id==id?file:null;
+        }
+    }
     List<Choice> plan(NativePlayer p,Renderer tv,Streams data,CastSource source,int ceiling,Set<String> rejected,String preferred){
         List<Choice> list=new ArrayList<>();
         if(source.direct()&&source.qn<=ceiling&&!rejected.contains(DIRECT))
-            list.add(new Choice(source.qn,DIRECT,200,null));
+            list.add(direct(source));
+        Session owner=p.identity;
+        boolean tryFile=!data.live&&!data.local&&!data.progressive&&!data.protectedPlayback&&source.duration>0;
+        CompatibleFile compatible=new CompatibleFile();
+        Clip input=tryFile?Clip.decode(p.item().encode()):null;
         for(int id:readyTiers(data,ceiling)){
+            boolean dash=false;
             for(Streams.Track track:data.choices(id)){
+                if(!track.noRelay&&CastHls.videoCodec(track.codec))dash=true;
                 if(rejected.contains(track.variant()))continue;
                 Pair pair=tracks(p,data,track);
                 if(pair==null||pair.audio!=null&&source.duration<=0)continue;
-                Session owner=p.identity;
                 int first=p.selected==id&&data==p.media&&track==data.videos.get(id)?p.mirror:0;
                 int audioFirst=data==p.media?p.mirror:0;
-                list.add(new Choice(id,track.variant(),rank(data.live,track,tv.advertises(track.family())),
+                list.add(new Choice(id,track.variant(),track.family(),rank(data.live,track,tv.advertises(track.family())),
                     ()->create(p,tv,pair,source.duration,data.live,owner,first,audioFirst)));
+            }
+            if(tryFile&&dash&&!rejected.contains(fileKey(id))){
+                list.add(new Choice(id,fileKey(id),"",-1,()->{
+                    if(owner!=Session.active)return null;
+                    Streams.Track file=compatible.at(id,source.duration,()->Bili.castFile(owner,input,id));
+                    return file==null?null:create(p,tv,new Pair(file,null),source.duration,false,owner,0,0);
+                }));
             }
         }
         sort(list,preferred);
@@ -101,15 +157,14 @@ final class CastStreams {
                 InetAddress local=link.getAddress();
                 if(!Renderer.localPeer(local,link.getPrefixLength(),peer))continue;
                 OkHttpClient client=p.castTransport().newBuilder().socketFactory(wifi.getSocketFactory())
-                    .dns(host->Arrays.asList(wifi.getAllByName(host))).followRedirects(false)
+                    .dns(host->CastLive.upstreamAddresses(wifi.getAllByName(host)))
+                    .followRedirects(false).addInterceptor(CastUpstream::redirects)
                     .retryOnConnectionFailure(false).cookieJar(CookieJar.NO_COOKIES)
                     .connectTimeout(4,TimeUnit.SECONDS).readTimeout(8,TimeUnit.SECONDS).build();
-                String origin=live?"https://live.bilibili.com":PlaybackPolicy.WEB_ORIGIN;
-                Headers headers=new Headers.Builder().add("Referer",pair.audio==null?origin+"/":origin)
-                    .add("Origin",origin)
-                    .add("User-Agent",pair.audio==null?Bili.UA:PlaybackPolicy.WEB_PLAYER+" QingYing/"+BuildConfig.VERSION_NAME).build();
+                Headers headers=Headers.of(NativePlayer.streamHeaders(live,pair.audio!=null));
                 List<String> urls=routes(pair.video,first,videoRoutes);
-                if(live)return new CastRelay(local,peer,new CastLive(urls,client,headers),()->session==Session.active);
+                if(live)return new CastRelay(local,peer,new CastLive(urls,client,headers,videoRoutes,
+                    pair.video.width,pair.video.height),()->session==Session.active);
                 CastUpstream source=new CastUpstream(client,headers,urls,
                     pair.audio==null?Collections.emptyList():routes(pair.audio,audioFirst,audioRoutes),videoRoutes,audioRoutes,
                     (url,offset)->new PlaybackProbe(client,headers,0,false,url,offset,null,0));

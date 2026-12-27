@@ -34,6 +34,12 @@ final class PlaybackLookup {
         lookup.usedSpare=true;
         return lookup;
     }
+    static PlaybackLookup menu(){
+        // Optional menu lookups share one short deadline and never start a spare request.
+        PlaybackLookup lookup=new PlaybackLookup(PRIMARY,SPARE,QUIET_MS,2000,2500);
+        lookup.usedSpare=true;
+        return lookup;
+    }
     PlaybackLookup(Call.Factory primary,Call.Factory spare,int quietMs,int noDataMs,int totalMs){
         this.primary=primary;this.spare=spare;
         this.quietMs=quietMs;this.noDataMs=noDataMs;this.totalMs=totalMs;

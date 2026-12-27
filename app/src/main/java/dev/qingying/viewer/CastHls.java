@@ -8,7 +8,7 @@ import java.util.*;
 /** A read-only HLS view of two indexed fMP4 files. Offsets are in the original CDN file. */
 final class CastHls {
     static final String MIME="application/vnd.apple.mpegurl";
-    static final int MAX_HEADER=512*1024;
+    static final int MAX_HEADER=2*1024*1024;
     static final class More extends IOException {}
     record Segment(long offset,int size){}
     record Track(byte[] init,byte[] playlist,Segment[] segments,long millis,int peak){}

@@ -99,6 +99,49 @@ public final class PlaybackStallTest {
         flv.video.received(24800);
         expect(flv.remainingMs(25100,0,false),2700);
         expect(flv.remainingMs(27800,0,false),0);
+        // Neither bytes nor a READY audio clock can hide a missing video frame.
+        PlaybackStall opening=new PlaybackStall();
+        opening.video.opening();
+        for(int t=0;t<=8000;t+=500){
+            opening.video.received(t,1024);
+            expect(opening.remainingMs(t,0,false),3000);
+            expect(opening.frame.remainingMs(t,false,0),8000-t);
+            expect(opening.frame.probeDue(t)?1:0,t>=6000?1:0);
+        }
+        opening.reset();
+        expect(opening.frame.remainingMs(40000,false,0),8000);
+        expect(opening.frame.remainingMs(48000,false,300),4000);
+        expect(opening.frame.remainingMs(52000,false,500),0);
+        opening.reset();
+        expect(opening.frame.remainingMs(60000,true,16000),4000);
+        expect(opening.frame.remainingMs(63999,true,16000),1);
+        expect(opening.frame.remainingMs(64000,true,16000),0);
+        opening.frame.reset();
+        expect(opening.frame.remainingMs(80000,false,0),8000);
+        expect(opening.frame.remainingMs(91500,true,1000),4000);
+        expect(opening.frame.remainingMs(95500,true,2000),0);
+        PlaybackStall.Probe spare=new PlaybackStall.Probe(){
+            public boolean verified(){return true;}
+            public boolean finished(){return true;}
+            public void cancel(){}
+        };
+        expect(PlaybackStall.buffering(2800,200,spare,1)==PlaybackStall.Decision.WAIT?1:0,1);
+        expect(PlaybackStall.buffering(2800,200,spare,0)==PlaybackStall.Decision.SWITCH?1:0,1);
+        expect(PlaybackStall.buffering(2800,200,null,0)==PlaybackStall.Decision.RENEW?1:0,1);
+        expect(PlaybackStall.buffering(0,3000,spare,5000)==PlaybackStall.Decision.SWITCH?1:0,1);
+        PlaybackStall pair=new PlaybackStall();
+        pair.video.opening();pair.audio.opening();
+        expect(pair.replaceSilentStart(1499,spare,true,true)?1:0,0);
+        expect(pair.replaceSilentStart(1500,spare,true,true)?1:0,1);
+        expect(pair.replaceSilentStart(1500,null,true,true)?1:0,0);
+        expect(pair.replaceSilentStart(1500,spare,true,false)?1:0,0);
+        pair.video.received(180,1024);
+        expect(pair.replaceSilentStart(1500,spare,false,true)?1:0,1);
+        expect(pair.replaceSilentStart(1500,spare,true,false)?1:0,0);
+        pair.audio.received(1580,1);
+        expect(pair.replaceSilentStart(1600,spare,true,true)?1:0,0);
+        pair.audio.ended();pair.audio.opening(5219);
+        expect(pair.replaceSilentStart(2000,spare,true,true)?1:0,0);
         System.out.println(count+" playback stall checks passed.");
     }
 }

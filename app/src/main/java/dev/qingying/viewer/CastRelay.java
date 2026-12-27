@@ -18,6 +18,7 @@ final class CastRelay implements AutoCloseable {
     }
     private final Source source;
     interface Resource {
+        default boolean separate(){return false;}
         String entry();
         void prepare()throws IOException;
         File get(String name)throws IOException;
@@ -86,9 +87,9 @@ final class CastRelay implements AutoCloseable {
     String mime(){return resource!=null&&resource.entry().endsWith(".mp4")?"video/mp4":CastHls.MIME;}
     boolean serves(String host){return live()&&base!=null&&peer.getHostAddress().equals(host);}
     boolean owns(String uri){
-        return base!=null&&(url().equals(uri)||resource==null&&((base+"video.m3u8").equals(uri)||(base+"audio.m3u8").equals(uri)));
+        return base!=null&&(url().equals(uri)||(resource==null||resource.separate())&&((base+"video.m3u8").equals(uri)||(base+"audio.m3u8").equals(uri)));
     }
-    boolean streaming(){return lastVideo!=0&&(resource!=null||lastAudio!=0);}
+    boolean streaming(){return lastVideo!=0&&(resource!=null&&!resource.separate()||lastAudio!=0);}
     boolean transferring(){
         long last=Math.max(lastVideo,lastAudio);
         return reading.get()>0||last!=0&&System.nanoTime()-last<TimeUnit.SECONDS.toNanos(4);
@@ -117,9 +118,10 @@ final class CastRelay implements AutoCloseable {
         if(resource!=null)resource.close();else source.close();
         workers.shutdownNow();
     }
-    record File(long size,boolean video,String mime,Write writer){
+    record File(long size,boolean video,String mime,Write writer,boolean media){
+        File(long size,boolean video,String mime,Write writer){this(size,video,mime,writer,true);}
         static File bytes(byte[] data,String mime){
-            return new File(data.length,true,mime,(off,len,out)->out.write(data,(int)off,(int)len));
+            return new File(data.length,true,mime,(off,len,out)->out.write(data,(int)off,(int)len),false);
         }
     }
     private File segment(CastHls.Segment s,boolean picture){
@@ -196,7 +198,8 @@ final class CastRelay implements AutoCloseable {
                 "\r\nContent-Length: "+count+"\r\nAccept-Ranges: bytes\r\n"+
                 (partial?"Content-Range: bytes "+start+"-"+end+"/"+size+"\r\n":""));
             if(head)return;
-            if(CastHls.MIME.equals(f.mime)){f.writer.copy(start,count,out);return;}
+            // Playlists and initialization boxes alone do not prove that playback started.
+            if(!f.media){f.writer.copy(start,count,out);return;}
             boolean picture=f.video;
             OutputStream stream=new OutputStream(){
                 @Override public void write(int b)throws IOException{throw new IOException();}

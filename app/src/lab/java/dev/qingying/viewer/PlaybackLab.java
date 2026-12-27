@@ -64,6 +64,7 @@ final class PlaybackLab {
             .put("last_play_cid",44559000000L).put("last_play_time",12000);
         Streams s=Streams.parseMp4(full,true,44559000000L);
         episodeLookups(full);
+        videoDecoders();
         liveVariants();
         check(s.progressive&&s.videos.get(64).at(0).equals(url),"Provider media URL kept intact");
         check(s.advertised.size()==2&&s.advertised.contains(16)&&!s.advertised.contains(80),"Only advertised levels under granted cap");
@@ -98,6 +99,27 @@ final class PlaybackLab {
         try{Streams.parseMp4(full,true,1);throw new AssertionError("Partial episode");}
         catch(Bili.Problem denied){check(true,"Reject short preview segment");}
     }
+    private void videoDecoders(){
+        Streams s=new Streams();
+        Streams.Track avc=new Streams.Track(80,800,"avc1"),hevc=new Streams.Track(80,700,"hev1"),
+            av1=new Streams.Track(80,600,"av01"),lower=new Streams.Track(64,900,"avc1");
+        for(Streams.Track t:List.of(lower,av1,hevc,avc,new Streams.Track(80,500,"avc3"),
+                new Streams.Track(80,500,"hvc1"),new Streams.Track(116,1200,"avc1")))s.rememberDecodable(t);
+        s.variants.put(80,List.of(new Streams.Track(80,1000,"dvhe")));
+        check(s.videos.get(80)==av1,"Phone starts with AV1 within the requested quality");
+        Set<String> failed=new HashSet<>();
+        check(s.decoderChoice(116,failed,true,t->true).id==116,"Higher quality AVC beats lower quality AV1");
+        failed.add(av1.decoderKey());
+        check(s.decoderChoice(80,failed,true,t->true)==hevc,"Same tier HEVC before cheaper AVC");
+        check(s.decoderChoice(80,failed,false,t->t!=hevc&&!t.codec.equals("hvc1"))==avc,"Skip retired CDN");
+        failed.add(hevc.decoderKey());
+        check(s.decoderChoice(80,failed,true,t->true)==avc,"Skip both HEVC profiles after a failed decoder");
+        failed.add(avc.decoderKey());
+        check(s.decoderChoice(80,failed,false,t->true)==null,"No upgrade, downgrade or TV-only codec during renewal");
+        check(s.decoderChoice(80,failed,true,t->true)==lower,"Lower actual quality after exhausting decoders");
+        failed.add(lower.decoderKey());
+        check(s.decoderChoice(80,failed,true,t->true)==null,"No decoder loop");
+    }
     private void episodeLookups(JSONObject full)throws Exception{
         Clip clip=new Clip();clip.episodeId=12;clip.cid=44559000000L;
         int[] calls={0};
@@ -107,24 +129,42 @@ final class PlaybackLab {
         JSONObject business=new JSONObject().put("user_status",new JSONObject().put("watch_progress",progress));
         JSONObject second=new JSONObject().put("code",0).put("result",new JSONObject().put("video_info",full)
             .put("play_view_business_info",business));
-        Streams first=EpisodePlayback.resolve(clip,true,api->{calls[0]++;return second;});
-        check(calls[0]==1&&first.resumeMs==23500,"V2 normalized progress and single request");
+        Streams first=EpisodePlayback.resolve(clip,true,api->{
+            calls[0]++;check(api==EpisodePlayback.Api.WEB,"Web playurl first");
+            return new JSONObject().put("code",0).put("result",full);
+        });
+        check(calls[0]==1&&first.resumeMs==12000,"Flat web manifest and single request");
+        check(first.lookupInfo(64).equals("实际接口    WBI\n/pgc/player/web/playurl\n回落顺序    未回落"),"Only the winning path, no signed URL");
         calls[0]=0;
         Streams fallback=EpisodePlayback.resolve(clip,true,api->{
             calls[0]++;
-            return api==EpisodePlayback.Api.V2?new JSONObject().put("code",0).put("result",new JSONObject()):ogv;
+            return api==EpisodePlayback.Api.WEB?new JSONObject().put("code",0).put("result",new JSONObject()):ogv;
         });
         check(calls[0]==2&&fallback.resumeMs==23500&&fallback.skips.op.end==12000,"OGV resume and opening");
+        check(fallback.lookupInfo(64).equals("实际接口    WBI\n/ogv/player/playview\n回落顺序    Web → OGV"),"Real two-step lookup");
         calls[0]=0;
-        Streams legacy=EpisodePlayback.resolve(clip,true,api->{
+        Streams last=EpisodePlayback.resolve(clip,true,api->{
             calls[0]++;
-            if(api==EpisodePlayback.Api.OGV)throw new Bili.PlaybackUnavailable("offline");
-            if(api==EpisodePlayback.Api.V2)return new JSONObject().put("code",-404);
-            return new JSONObject().put("code",0).put("result",full);
+            if(api==EpisodePlayback.Api.WEB)throw new Bili.PlaybackUnavailable("offline");
+            if(api==EpisodePlayback.Api.OGV)return new JSONObject().put("code",-400);
+            check(api==EpisodePlayback.Api.V2,"V2 last");
+            return second;
         });
-        check(calls[0]==3&&legacy.resumeMs==12000,"Legacy episode compatibility");
+        check(calls[0]==3&&last.resumeMs==23500,"V2 normalized progress on incompatible OGV response");
+        check(last.lookupInfo(64).equals("实际接口    WBI\n/pgc/player/web/v2/playurl\n回落顺序    Web → OGV → Web v2"),"Three-step lookup");
+        check(first.lookupInfo(64).endsWith("未回落")&&last.lookupInfo(80).isEmpty(),"Independent openings and unreturned tiers");
+        calls[0]=0;
+        JSONObject broken=new JSONObject(full.toString()).put("format","unsupported");
+        EpisodePlayback.resolve(clip,true,api->{
+            calls[0]++;
+            return api==EpisodePlayback.Api.WEB?new JSONObject().put("code",0).put("result",broken):ogv;
+        });
+        check(calls[0]==2,"Incompatible web format may use OGV");
         for(JSONObject error:new JSONObject[]{
             new JSONObject().put("code",-10403),new JSONObject().put("code",-101),new JSONObject().put("code",-352),
+            new JSONObject().put("code",0).put("v_voucher","test"),
+            new JSONObject().put("code",0).put("result",new JSONObject().put("cid",123)),
+            new JSONObject().put("code",0).put("result",new JSONObject().put("episode_id",20)),
             new JSONObject().put("code",0).put("result",new JSONObject().put("not_playable_reason",new JSONObject().put("code",12))),
             new JSONObject().put("code",0).put("result",new JSONObject().put("video_info",new JSONObject().put("is_preview",1))),
             new JSONObject().put("code",0).put("result",new JSONObject().put("rights",new JSONObject().put("v_voucher","test")))}){
@@ -140,23 +180,55 @@ final class PlaybackLab {
             .put("url_info",new JSONArray().put(new JSONObject().put("host","https://fixture.bilivideo.com").put("extra","")));
     }
     private void liveVariants()throws Exception{
-        JSONArray entries=new JSONArray().put(variant("avc",400,800)).put(variant("hevc",400,600))
-            .put(variant("av1",400,500)).put(variant("avc",250,200)).put(variant("av1",10000,1200));
+        JSONArray entries=new JSONArray().put(variant("avc",400,400)).put(variant("hevc",400,600))
+            .put(variant("av1",400,900)).put(variant("avc",250,200)).put(variant("av1",10000,1200));
         JSONObject format=new JSONObject().put("format_name","fmp4").put("codec",entries);
         JSONObject stream=new JSONObject().put("protocol_name","http_hls").put("format",new JSONArray().put(format));
         JSONObject room=new JSONObject().put("live_status",1).put("room_id",1).put("playurl_info",
             new JSONObject().put("playurl",new JSONObject().put("stream",new JSONArray().put(stream))));
         Streams phone=Streams.parseRoom(1,room,(codec,w,h)->w==1920&&h==1080);
-        check("av1".equals(phone.videos.get(400).family())&&phone.liveAvc(400)!=null,"Lower bandwidth within requested quality and AVC fallback");
+        Streams guest=Streams.parseRoom(1,room,(codec,w,h)->false);
+        guest.advertised.add(10000);
+        Streams.LiveMenu guestMenu=guest.liveMenu(false,400);
+        check(guestMenu.available().keySet().equals(Set.of(400,250))&&guestMenu.missing().equals(java.util.List.of(10000)),
+            "Guest menu starts with decodable tracks only");
+        check(guestMenu.verify((id,qn)->guest).equals(guestMenu.available()),"Missing original falls back without a duplicate label");
+        check(guestMenu.verify((id,qn)->{throw new java.net.SocketTimeoutException();}).equals(guestMenu.available()),
+            "A failed guest lookup leaves the active stream available");
+        check(guestMenu.verify((id,qn)->phone).firstKey()==10000&&!guest.videos.containsKey(10000),
+            "A newly confirmed original appears without replacing any playing URL");
+        check(guest.liveMenu(true,400).available().containsKey(10000),"Guest casting can use a TV-only codec");
+        phone.roomId=2;
+        check(guestMenu.verify((id,qn)->phone).equals(guestMenu.available()),"Ignore other rooms");
+        phone.roomId=1;
+        Streams.Track av1=phone.videos.get(400);
+        check(phone.label(400,true).equals("蓝光")&&phone.label(400,false).equals("1080P 蓝光"),
+            "Only the menu expands a live tier with its actual dimensions");
+        check(CastStreams.qualityOptions(phone,java.util.List.of(),400,true).get(400).equals("1080P 蓝光  转发"),
+            "Cast adds only the relay suffix to the phone's full label");
+        av1.height=720;
+        check(phone.label(400,false).equals("蓝光"),"Do not claim one resolution when codecs disagree");
+        av1.height=1080;
+        check("av1".equals(av1.family()),"Live AV1 wins even at higher bandwidth");
+        Set<String> failed=new HashSet<>();
+        failed.add(av1.decoderKey());
+        Streams.Track hevc=phone.decoderChoice(400,failed,true,t->true);
+        check(hevc.id==400&&"hevc".equals(hevc.family()),"Live AV1 falls back to same tier HEVC");
+        failed.add(hevc.decoderKey());
+        Streams.Track avc=phone.decoderChoice(400,failed,true,t->true);
+        check(avc.id==400&&"avc".equals(avc.family()),"Live HEVC falls back to same tier AVC");
+        failed.add(avc.decoderKey());
+        check(phone.decoderChoice(400,failed,true,t->true).id==250,"Drop only after all three codecs fail");
         check("hevc".equals(Streams.parseRoom(1,room,(codec,w,h)->"hevc".equals(codec)).videos.get(400).family()),"HEVC decoder only");
         Streams restricted=Streams.parseRoom(1,room,(codec,w,h)->false);
         check(!restricted.videos.containsKey(10000)&&restricted.castTiers().contains(10000)&&restricted.choices(400).size()==3,
             "TV retains codecs when phone has no decoder");
         java.util.List<CastStreams.Choice> options=new java.util.ArrayList<>();
         for(int id:restricted.castTiers())for(Streams.Track t:restricted.choices(id))
-            options.add(new CastStreams.Choice(id,t.variant(),CastStreams.rank(true,t,"hevc".equals(t.family())),()->null));
+            options.add(new CastStreams.Choice(id,t.variant(),t.family(),CastStreams.rank(true,t,"hevc".equals(t.family())),()->null));
         CastStreams.sort(options,"");
-        check(options.get(0).qn()==10000&&options.get(1).key().contains("hevc"),"Higher quality before device hints");
+        check(options.get(0).qn()==10000&&options.get(1).family().equals("av1")&&options.get(2).family().equals("hevc")
+            &&options.get(3).family().equals("avc"),"Quality then codecs before device hints");
         options.remove(0);options.remove(0);
         check(options.get(0).qn()==400&&options.get(1).qn()==400&&options.get(2).qn()==250,"Use remaining same-quality codecs before downgrade");
         check(CastStreams.nextLiveLookup(restricted,10000)<0&&CastStreams.readyTiers(restricted,400).size()==2,
