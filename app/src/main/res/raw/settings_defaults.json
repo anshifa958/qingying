@@ -13,7 +13,7 @@
 
   "quality_video": 116,
   "quality_live": 400,
-  "rememberQuality": true,
+  "rememberQuality": false,
   "autoplay": true,
   "autoFull": false,
   "autoNext": false,

@@ -24,7 +24,7 @@ final class SettingsLab {
             check(lib.yes("messageCategory")&&lib.number("msgTab")==0,"Initial message tab");
             check(lib.feedSource()==FeedSource.WEB&&!lib.yes("single"),"Home defaults");
             check(Streams.setting(lib,Streams.VIDEO)==116&&Streams.liveSetting(lib)==400,"Quality defaults");
-            check(lib.yes("rememberQuality")&&lib.speed("holdSpeed")==3f&&lib.speed("speed")==1f,"Playback defaults");
+            check(!lib.yes("rememberQuality")&&lib.speed("holdSpeed")==3f&&lib.speed("speed")==1f,"Playback defaults");
             check(!lib.yes("bottomProgress")&&!lib.yes("autoNext")&&lib.yes("autoplay"),"Playback switches");
             check(DanmakuSettings.rules(lib).types==(DanmakuRules.REPEAT|DanmakuRules.BOTTOM)
                 &&DanmakuSettings.opacity(lib)==50&&DanmakuSettings.font(lib)==90
@@ -42,6 +42,8 @@ final class SettingsLab {
             check(Streams.setting(saved,Streams.VIDEO)==64&&saved.number("msgTab")==3&&saved.feedSource()==FeedSource.APP
                 &&saved.yes("autoNext")&&!saved.yes("rememberQuality")&&saved.speed("holdSpeed")==1.5f
                 &&DanmakuSettings.font(saved)==95&&DanmakuSettings.rules(saved).types==0,"Preserve explicit settings");
+            prefs.edit().putBoolean("rememberQuality",true).apply();
+            check(new Library(isolated).yes("rememberQuality"),"Preserve explicit quality memory opt-in");
         }finally{context.deleteSharedPreferences(name);}
         verifyTags(context);
     }
