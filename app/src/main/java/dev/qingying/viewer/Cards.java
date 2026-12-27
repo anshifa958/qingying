@@ -94,6 +94,9 @@ final class Cards {
         return horizontal(a,v,mode,term,rank,hide,null);
     }
     static View horizontal(MainActivity a,Clip v,int mode,String term,int rank,Runnable hide,Runnable removeFavorite){
+        return horizontal(a,v,mode,term,rank,hide,removeFavorite,null);
+    }
+    static View horizontal(MainActivity a,Clip v,int mode,String term,int rank,Runnable hide,Runnable remove,Glyph choice){
         boolean later=mode==LATER,saved=later||mode==FAVORITE||mode==SUBSCRIPTION;
         boolean small=mode==RELATED||saved,hist=mode==HISTORY,search=mode==SEARCH,chart=mode==RANK;
         int coverW=small?240:hist?255:search?323:chart?281:313;
@@ -103,6 +106,7 @@ final class Cards {
         LinearLayout root=col(a);root.setBackgroundColor(paper);
         LinearLayout row=row(a);row.setGravity(TOP);
         root.addView(row,marg(M,height,ux(23),ux(in),ux(23),ux(in)-1+(mode==FAVORITE?ux(9):0)));
+        if(choice!=null)row.addView(choice,marg(ux(42),ux(42),0,(height-ux(42))/2,ux(15),0));
         FrameLayout thumb=new FrameLayout(a);thumb.setBackgroundColor(faint);cut(thumb,4);
         thumb.addView(Photos.make(a,v.cover),box(M,M));
         if(v.duration>0){
@@ -143,7 +147,7 @@ final class Cards {
         else who.addView(icon(a,"upmark",muted,15),lin(ux(29),M));
         String author=search||when.isEmpty()?v.author:(when+"  "+v.author).trim();
         TextView name=text(a,author,12.25f,muted);pad(name,3,0,0,0);who.addView(name,weight(0,M));stack.addView(who,lin(M,ux(36)));}
-        LinearLayout stats=row(a);pad(stats,0,0,14,0);
+        LinearLayout stats=row(a);pad(stats,0,0,hist?(choice==null?28:0):14,0);
         if(hist){
             String stamp=v.recorded>0?date(v.recorded)+" "+new java.text.SimpleDateFormat("HH:mm",Locale.CHINA).format(new Date(v.recorded*1000)):date(v.published);
             stats.addView(icon(a,"history",muted,14),lin(ux(30),M));
@@ -159,11 +163,14 @@ final class Cards {
             }
         }
         stack.addView(stats,lin(M,ux(36)));
-        Runnable menu=()->Panels.more(a,v,hide,removeFavorite);
-        if(v.kind.equals("video"))info.addView(button(a,"more",muted,16,"视频操作",menu),
-            pos(ux(removeFavorite!=null?49:39),ux(removeFavorite!=null?53:49),BOTTOM|RIGHT,0,0));
+        if(choice!=null){divider(root,42);return root;}
+        Runnable menu=()->{
+            if(hist)Panels.historyMore(a,v,remove);else Panels.more(a,v,hide,remove);
+        };
+        if(hist||v.kind.equals("video"))info.addView(button(a,"more",muted,16,hist?"历史记录操作":"视频操作",menu),
+            pos(ux(hist?55:remove!=null?49:39),ux(remove!=null?53:49),BOTTOM|RIGHT,0,0));
         divider(root,12);
-        click(root,()->a.open(v));if(v.kind.equals("video"))root.setOnLongClickListener(x->{menu.run();return true;});
+        click(root,()->a.open(v));if(!hist&&v.kind.equals("video"))root.setOnLongClickListener(x->{menu.run();return true;});
         return root;
     }
     static void batch(MainActivity a,LinearLayout out,List<Clip> clips,int mode,String keyword,int start){

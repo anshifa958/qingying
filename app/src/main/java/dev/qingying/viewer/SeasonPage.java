@@ -351,6 +351,7 @@ final class ArticlePage extends Page {
     void load(){
         body.removeAllViews();body.addView(multi(strong(text(a,title,21,ink)),6),lin(M,W));gap(body,20);
         if(id<=0){error("暂未提供专栏正文");return;}
+        Session reader=Session.active;
         request(()->Bili.webGet("/x/article/view","id",""+id,"gaia_source","main_web").getJSONObject("data"),d->{
             String content=Clip.field(d,"content");if(content.isEmpty()){error("暂未提供专栏正文");return;}
             try{
@@ -367,8 +368,9 @@ final class ArticlePage extends Page {
                         }
                     }
                 }
-                if(body.getChildCount()<=2)error("本篇使用的排版暂不支持");
+                if(body.getChildCount()<=2){error("本篇使用的排版暂不支持");return;}
             }catch(JSONException e){paragraph(Clip.plain(content));}
+            if(body.getChildCount()>2)a.history.viewedHere("article:"+id,reader);
         },this::error);
     }
     void paragraph(String text){

@@ -121,6 +121,24 @@ final class Library {
     }
     // A cloud episode can omit the BV number. Multiple episodes may also share one BV number.
     static String historyKey(Clip c){return c.episodeId>0?"ep:"+c.episodeId:c.key();}
+    void removeHistory(Set<String> keys){
+        if(!keys.isEmpty())filterHistory(keys,false);
+    }
+    void keepHistory(Set<String> keys){filterHistory(keys,true);}
+    private void filterHistory(Set<String> keys,boolean keep){
+        if(user.isEmpty())return;
+        SharedPreferences.Editor edit=p.edit();
+        for(String name:new String[]{HISTORY,QUEUE}){
+            if(keep&&keys.isEmpty()){edit.remove(scoped(name));continue;}
+            JSONArray source=array(name),kept=new JSONArray();
+            for(int i=0;i<source.length();i++){
+                JSONObject row=source.optJSONObject(i);
+                if(row==null||keys.contains(historyKey(Clip.decode(row)))==keep)kept.put(source.opt(i));
+            }
+            if(kept.length()!=source.length())edit.putString(scoped(name),kept.toString());
+        }
+        edit.apply();
+    }
     private String id(String k,Clip c){return HISTORY.equals(k)||QUEUE.equals(k)?historyKey(c):c.key();}
     Clip get(String k,Clip c){
         String wanted=id(k,c);JSONArray saved=array(k);

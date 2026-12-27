@@ -17,6 +17,7 @@ final class CastLab {
         new CastLab(lab).codecOrder();
         new CastLab(lab).qualityMenu();
         HistoryLab.liveHistory(lab);
+        HistoryLab.deletion(lab);
         new CastLab(lab).verify();
         new CastControlLab(lab).verify();
         System.out.println("PASS "+lab.assertions+" Android playback, TV routing and controller checks");

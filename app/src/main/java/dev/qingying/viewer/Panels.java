@@ -231,6 +231,15 @@ final class Panels {
         more(a,c,hide,null);
     }
     static void more(MainActivity a,Clip c,Runnable hide,Runnable removeFavorite){
+        more(a,c,hide,removeFavorite,"取消收藏");
+    }
+    static void historyMore(MainActivity a,Clip c,Runnable delete){
+        if(c.kind.equals("video"))more(a,c,null,delete,"删除");
+        else options(a,"历史记录",new String[]{"复制链接","删除"},-1,i->{
+            if(i==0)a.copy(c.url());else delete.run();
+        });
+    }
+    private static void more(MainActivity a,Clip c,Runnable hide,Runnable action,String actionName){
         Dialog d=dialog(a,true);LinearLayout body=sheet(a);pad(body,16,0,16,22);
         LinearLayout later=row(a);later.setBackground(round(surface,6));pad(later,13,0,12,0);
         later.addView(icon(a,"later",ink,19),lin(dp(21),M));
@@ -267,10 +276,10 @@ final class Panels {
             if(n==1)pair.addView(space(a),lin(dp(8),1));pair.addView(t,weight(0,M));
         }
         body.addView(pair,lin(M,dp(45)));
-        if(removeFavorite!=null){
+        if(action!=null){
             gap(body,8);
-            TextView remove=label(a,"取消收藏",14,accentText);remove.setBackground(round(surface,6));
-            click(remove,()->{d.dismiss();removeFavorite.run();});body.addView(remove,lin(M,dp(46)));
+            TextView remove=label(a,actionName,14,accentText);remove.setBackground(round(surface,6));
+            click(remove,()->{d.dismiss();action.run();});body.addView(remove,lin(M,dp(46)));
         }
         gap(body,19);
         show(d,body,M,W);

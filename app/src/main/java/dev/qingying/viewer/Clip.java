@@ -9,6 +9,8 @@ import java.util.regex.*;
 /** Metadata only. Media streams, account state and session tokens are never stored here. */
 final class Clip {
     String bv="",title="",cover="",author="",avatar="",intro="",zone="",badge="",uri="",episode="",kind="video";
+    String historyId="";
+    boolean watchedHere;
     boolean explicitPage,noCast,noDownload;
     VideoCollection collection; // Only the open detail page needs the full catalogue.
     String publishedText=""; // Display text only, never persisted in history or feed caches.
@@ -130,6 +132,8 @@ final class Clip {
             .put("uri",uri).put("episode",episode).put("kind",kind).put("aid",aid).put("cid",cid).put("mid",mid).put("views",views).put("dm",dm)
             .put("stamp",published).put("recorded",recorded).put("duration",duration).put("position",position).put("page",page).put("parts",parts).put("likes",likes).put("orientation",orientation).put("ep",episodeId).put("ss",seasonId).put("noCast",noCast);
             if(verification!=CreatorAvatar.UNKNOWN)j.put("verification",verification);
+            if(!historyId.isEmpty())j.put("historyId",historyId);
+            if(watchedHere)j.put("watchedHere",true);
             if(noDownload)j.put("noDownload",true);
             if(episodeId>0)skips.write(j);
             if(offlineVideo())chapters.write(j);
@@ -145,6 +149,8 @@ final class Clip {
         c.duration=j.optInt("duration");c.page=Math.max(1,j.optInt("page"));c.parts=Math.max(1,j.optInt("parts"));
         c.position=j.optInt("position");c.likes=j.optLong("likes");c.orientation=j.optInt("orientation");c.episodeId=j.optLong("ep");c.seasonId=j.optLong("ss");
         c.verification=j.optInt("verification",CreatorAvatar.UNKNOWN);
+        c.historyId=field(j,"historyId");
+        c.watchedHere=j.optBoolean("watchedHere");
         c.noDownload=j.optBoolean("noDownload");c.localAudio=field(j,"localAudio");c.cacheQuality=j.optInt("cacheQuality");
         c.cacheDanmaku=j.optInt("cacheDanmaku",-1);
         if(c.episodeId>0)c.skips=EpisodeSkips.read(j);

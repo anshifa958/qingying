@@ -24,6 +24,7 @@ public final class Lab extends Application implements Application.ActivityLifecy
         volatile Boolean paused=false;
         volatile boolean down;
         volatile Clip stored;
+        final List<Clip> pages=new ArrayList<>();
         volatile CountDownLatch delay;
         final AtomicInteger sent=new AtomicInteger();
         volatile int attempts;
@@ -33,9 +34,27 @@ public final class Lab extends Application implements Application.ActivityLifecy
             return paused;
         }
         public void enter(long room,Session owner){visits.incrementAndGet();}
+        final List<String> deleted=new ArrayList<>();
+        int clears;
+        public void clear(Session owner)throws Exception{
+            if(down)throw new java.io.IOException("Synthetic outage");
+            clears++;stored=null;
+        }
+        public void delete(HistoryDeletion.Batch batch,Session owner)throws Exception{
+            if(down)throw new java.io.IOException("Synthetic outage");
+            deleted.addAll(batch.ids);
+            if(stored!=null&&batch.ids.contains(WatchRecords.deletionId(stored)))stored=null;
+        }
         String last="";
         public HistorySync.Remote read(String cursor,boolean privacy){
             HistorySync.Remote data=new HistorySync.Remote();data.paused=paused;
+            if(!pages.isEmpty()){
+                int offset=cursor.isEmpty()?0:Integer.parseInt(cursor);
+                int next=Math.min(offset+30,pages.size());
+                data.clips.addAll(pages.subList(offset,next));
+                data.more=next<pages.size();data.cursor=""+next;
+                return data;
+            }
             if(stored!=null)data.clips.add(Clip.decode(stored.encode()));
             return data;
         }
@@ -97,7 +116,7 @@ public final class Lab extends Application implements Application.ActivityLifecy
         boolean[] ready={false};
         sync.afterRecent(()->{check(lib.has(Library.HISTORY,item(7)),"Route ran before recent history");ready[0]=true;});
         check(!ready[0],"History gate did not wait");
-        await(()->!sync.working()&&ready[0],this::coalesce);
+        await(()->!sync.working()&&ready[0],()->new HistoryLab(this).deletionFlow(this::coalesce));
     }
     void coalesce(){
         check(lib.has(Library.HISTORY,item(7)),"Automatic initial pull");

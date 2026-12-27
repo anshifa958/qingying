@@ -41,6 +41,8 @@ final class SavedPage extends Page {
     String error="",account="";
     private final Map<Long,JSONObject> liveRooms=new HashMap<>();
     private int liveRevision;
+    private View toolbar,historyGroups;
+    private HistoryEditor editor;
     SavedPage(MainActivity a,String key,String title){
         this(a,key,title,true);
     }
@@ -80,6 +82,7 @@ final class SavedPage extends Page {
         }
         (star()?wrap:main).addView(search,lin(M,dp(52)));
         wrap.addView(out,lin(M,W));main.addView(scroll,weight(M,0));
+        if(history())editor=new HistoryEditor(this,toolbar,historyGroups);
         if(star()){
             wrap.addView(afterFolder,lin(M,W));restoreFold();
             subscriptionHeader=row(a);subscriptionHeader.setPadding(ux(17),0,ux(28),0);
@@ -160,9 +163,9 @@ final class SavedPage extends Page {
                 bar.addView(button(a,"search",sub,20,"搜索历史记录",()->showSearch(true)),pos(ux(90),M,RIGHT|CENTER_VERTICAL,ux(90),0));
             }
             if(star())bar.addView(button(a,"plus",sub,23,"新建收藏夹",this::createFolder),pos(ux(105),M,RIGHT|TOP,0,0));
-            else bar.addView(button(a,"more",sub,20,"管理",this::manage),pos(ux(90),M,RIGHT|TOP,0,0));
+            else bar.addView(button(a,"more",sub,20,"历史记录设置",this::manage),pos(ux(90),M,RIGHT|TOP,0,0));
         }
-        body.addView(bar,lin(M,ux(later()?87:105)));
+        toolbar=bar;body.addView(bar,lin(M,ux(later()?87:105)));
     }
     private TextView tab(String text,int i){
         TextView b=label(a,text,14,sub);labels.add(b);click(b,()->switchGroup(i));return b;
@@ -171,7 +174,7 @@ final class SavedPage extends Page {
         LinearLayout r=row(a);r.setPadding(ux(23),0,ux(6),0);
         for(int i=0;i<TYPES.length;i++)r.addView(tab(TYPES[i],i),marg(ux(78),ux(53),0,0,ux(16),0));
         fill(r);r.addView(button(a,"filter",sub,19,"观看状态筛选",this::byProgress),lin(ux(73),M));
-        main.addView(r,lin(M,ux(84)));
+        historyGroups=r;main.addView(r,lin(M,ux(84)));
     }
     private void laterTabs(){
         LinearLayout r=row(a);r.setPadding(ux(17),0,ux(13),0);
@@ -343,6 +346,7 @@ final class SavedPage extends Page {
         else{filter.setText("");keyboard(filter,false);filter.clearFocus();}
     }
     @Override boolean back(){
+        if(editor!=null&&editor.editing){editor.finish();return true;}
         if((history()||capable())&&search.getVisibility()==VISIBLE){showSearch(false);return true;}
         if(star()&&group!=0){switchGroup(0);return true;}
         return false;
@@ -355,16 +359,17 @@ final class SavedPage extends Page {
     private void byProgress(){
         Panels.options(a,"观看状态",new String[]{"全部进度","未看完","已看完"},progressMode,i->{progressMode=i;resetList();draw();});
     }
-    private void resetList(){
+    void resetList(){
         limit=35;
         if(!star())scroll.scrollTo(0,0);
         else if(search.getVisibility()==VISIBLE&&scroll.getScrollY()>folderBar.getTop())
             scroll.scrollTo(0,folderBar.getTop());
     }
-    private String query(){return filter.getText().toString().trim().toLowerCase(Locale.ROOT);}
+    String query(){return filter.getText().toString().trim().toLowerCase(Locale.ROOT);}
     private List<Clip> displayed(){
         if(!a.account.logged||!account.equals(lib.user))return Collections.emptyList();
         List<Clip> source=history()?lib.list(key):cloud;String term=query();
+        boolean localOnly=history()&&a.history.localOnly();
         Map<String,Clip> progress=new HashMap<>();
         if(later())for(Clip c:lib.list(Library.HISTORY))progress.put(Library.historyKey(c),c);
         List<Clip> result=new ArrayList<>();
@@ -372,6 +377,7 @@ final class SavedPage extends Page {
             if(laterQuery==null&&!term.isEmpty()&&!(record.title+record.bv+record.author+record.episode).toLowerCase(Locale.ROOT).contains(term))continue;
             Clip c=record;
             if(history()){
+                if(localOnly&&!c.watchedHere)continue;
                 if(!WatchRecords.matches(c,group))continue;
                 if(progressMode==1&&WatchRecords.watched(c)||progressMode==2&&!WatchRecords.watched(c))continue;
             }else if(later()){
@@ -481,20 +487,10 @@ final class SavedPage extends Page {
     }
     void manage(){
         if(!a.account.logged){a.account.prompt(true);return;}
-        ArrayList<String> names=new ArrayList<>();ArrayList<Runnable> ops=new ArrayList<>();
-        if(later()){
-            names.add("搜索稍后再看");ops.add(()->showSearch(true));
-            names.add("刷新列表");ops.add(this::refresh);
-        }
-        if(history()){
-            names.add("观看状态筛选");ops.add(this::byProgress);
-            names.add("观看历史设置");ops.add(()->a.push(new SettingsPage(a,"隐私设置")));
-            names.add("清空历史缓存");ops.add(()->new AlertDialog.Builder(a).setTitle("清空历史缓存？")
-                .setMessage("将清除本机观看历史和待同步的进度。云端记录会保留，下次同步时会重新显示。")
-                .setNegativeButton("取消",null)
-                .setPositiveButton("清空",(d,w)->{lib.clear(key);lib.clear(Library.QUEUE);draw();}).show());
-        }
-        Panels.options(a,"管理",names.toArray(new String[0]),-1,i->ops.get(i).run());
+        if(history()){editor.settings();return;}
+        if(later())Panels.options(a,"管理",new String[]{"搜索稍后再看","刷新列表"},-1,i->{
+            if(i==0)showSearch(true);else refresh();
+        });
     }
     private void resetRooms(){liveRevision++;liveRooms.clear();}
     private void liveBadges(List<Clip> list){
@@ -521,6 +517,7 @@ final class SavedPage extends Page {
     }
     @Override void accountChanged(){
         if(!account.equals(lib.user)){
+            if(editor!=null)editor.reset();
             if(later())cancelLater();
             resetRooms();
             account=lib.user;serial++;cloud.clear();folders.clear();folderNames.clear();folderSizes.clear();folder=0;busy=more=false;
@@ -546,7 +543,7 @@ final class SavedPage extends Page {
         boolean retryPage=later()&&more&&!error.isEmpty()&&!cloud.isEmpty();
         if(remote&&!error.isEmpty()&&!retryPage)out.addView(state(a,error,"重试",this::loadCloud),lin(M,dp(155)));
         List<Clip> list=displayed();playAll.setEnabled(!list.isEmpty());playAll.setAlpha(list.isEmpty()?.48f:1f);
-        if(history())liveBadges(list);
+        if(history){liveBadges(list);editor.startRows(list);}
         if(star()){
             folderTitle.setText(folder<folderNames.size()?folderNames.get(folder):busy?"加载中…":"我的收藏夹");
             updateFolder(false);
@@ -560,28 +557,28 @@ final class SavedPage extends Page {
                 if(!day.equals(last)){
                     TextView header=text(a,day,12.6f,ink);pad(header,12,0,0,0);out.addView(header,lin(M,ux(54)));last=day;
                 }
+                out.addView(editor.card(c,term),lin(M,W));
+                continue;
             }
             Runnable remove=star()&&remote?()->removeFavorite(c):null;
-            View v=Cards.horizontal(a,c,history?Cards.HISTORY:later()?Cards.LATER:star()?Cards.FAVORITE:Cards.RELATED,term,0,null,remove);
+            View v=Cards.horizontal(a,c,later()?Cards.LATER:star()?Cards.FAVORITE:Cards.RELATED,term,0,null,remove);
             if(remove==null)v.setOnLongClickListener(b->{
-                if(remote){
-                    if(later()){
-                        Interactions.confirm(this,"从稍后再看中移除？","移除",()->Interactions.later(a,c,false));
-                    }else Panels.share(a,c);
-                }else Panels.options(a,"本机记录",new String[]{"移除本机记录","复制链接"},-1,i->{
-                    if(i==0){lib.put(key,c,false);draw();}else a.copy(c.url());
-                });
+                if(later())Interactions.confirm(this,"从稍后再看中移除？","移除",()->Interactions.later(a,c,false));
+                else Panels.share(a,c);
                 return true;
             });out.addView(v,lin(M,W));
         }
+        if(history)editor.endRows();
         if(count<list.size())PagingFooter.add(out,"加载更多",14,sub,52,()->{limit+=30;draw();});
         else if(busy||history&&a.history.working())out.addView(busy(a),lin(M,dp(65)));
         else if(retryPage)out.addView(state(a,error,"重试",()->fetchPage(serial,pg+1)),lin(M,dp(95)));
-        else if(history&&a.history.next()||remote&&more){
+        else if(history&&!a.history.localOnly()&&a.history.next()||remote&&more){
             PagingFooter.add(out,count==0?"查看更早的记录":"加载更多",14,sub,52,()->{if(history)a.history.read(false);else fetchPage(serial,pg+1);});
         }else if(count==0&&(!remote||error.isEmpty())){
             String empty=!term.isEmpty()?"没有匹配的记录":history&&group>0?"暂时没有"+TYPES[group]+"记录":later()&&group==1?"没有未看完的视频":"这里还什么都没有呢～";
-            if(disabled&&term.isEmpty()&&group==0&&progressMode==0)
+            if(history&&a.history.localOnly()&&term.isEmpty()&&group==0&&progressMode==0)
+                out.addView(state(a,"暂无本机观看记录","查看全部记录",()->{a.history.localOnly(false);resetList();draw();}),lin(M,dp(245)));
+            else if(disabled&&term.isEmpty()&&group==0&&progressMode==0)
                 out.addView(state(a,"观看历史已关闭","前往隐私设置",this::cloud),lin(M,dp(245)));
             else out.addView(state(a,empty,"去首页",a::home),lin(M,dp(245)));
         }else if(count>0)out.addView(label(a,"没有更多了",12,muted),lin(M,dp(54)));

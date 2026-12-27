@@ -5,6 +5,8 @@ import java.util.*;
 
 /** The content identifier and the history-record identifier are different for several types. */
 final class WatchRecords {
+    private static final java.util.regex.Pattern RECORD_ID=java.util.regex.Pattern.compile(
+        "(archive|pgc|live|article|article-list)_[1-9][0-9]{0,18}");
     private WatchRecords(){}
     static Clip read(JSONObject row){
         if(row==null)return null;
@@ -12,6 +14,9 @@ final class WatchRecords {
         String business=Clip.field(h,"business");
         Clip c=new Clip();
         c.aid=h.optLong("oid");c.cid=h.optLong("cid");c.page=Math.max(1,h.optInt("page"));
+        // Keep the server key before resolving an article collection or season to its playable item.
+        long kid=row.optLong("kid");
+        c.historyId=deletionId(business.isEmpty()?"archive":business,kid>0?kid:c.aid);
         c.episode=Clip.field(h,"part");c.title=Clip.field(row,"title");c.cover=Clip.norm(Clip.field(row,"cover"));
         JSONArray images=row.optJSONArray("covers");
         if(c.cover.isEmpty()&&images!=null)c.cover=Clip.norm(images.optString(0));
@@ -46,6 +51,24 @@ final class WatchRecords {
             default:return null;
         }
         return c;
+    }
+    private static String deletionId(String business,long id){
+        if(id<=0)return "";
+        return switch(business){
+            case "archive","pgc","live","article","article-list" -> business+"_"+id;
+            default -> "";
+        };
+    }
+    static String deletionId(Clip c){
+        if(!c.historyId.isEmpty()){
+            return RECORD_ID.matcher(c.historyId).matches()?c.historyId:"";
+        }
+        // Old collection rows retained only the opened article number. Wait for a real collection id.
+        if("article".equals(c.kind)&&c.cid>0&&c.cid==c.aid)return "";
+        // Checkpoints made before the first pull have no server key.
+        if(c.episodeId>0||"season".equals(c.kind))
+            return deletionId("pgc",c.seasonId>0?c.seasonId:"season".equals(c.kind)?c.aid:0);
+        return deletionId("video".equals(c.kind)?"archive":c.kind,c.aid);
     }
     private static String liveLabel(int status){return status==1?"直播中":"未开播";}
     static String liveBadge(Clip c,JSONObject room){
