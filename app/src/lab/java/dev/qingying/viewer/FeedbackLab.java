@@ -6,7 +6,7 @@ final class FeedbackLab {
     FeedbackLab(Lab lab){this.lab=lab;}
     private HomePanel panel(String uid){
         lab.a.lib.user=uid;
-        HomePanel home=new HomePanel(lab.a.main,(source,page)->{throw new AssertionError("Unexpected feed refresh");});
+        HomePanel home=new HomePanel(lab.a.main,(source,request)->{throw new AssertionError("Unexpected feed refresh");});
         home.single=true;
         return home;
     }

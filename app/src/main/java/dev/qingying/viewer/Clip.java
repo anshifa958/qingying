@@ -9,6 +9,7 @@ import java.util.regex.*;
 /** Metadata only. Media streams, account state and session tokens are never stored here. */
 final class Clip {
     String bv="",title="",cover="",author="",avatar="",intro="",zone="",badge="",uri="",episode="",kind="video";
+    long feedIndex; // In-memory App recommendation cursor, scoped to this list.
     String historyId="";
     boolean watchedHere;
     boolean explicitPage,noCast,noDownload;

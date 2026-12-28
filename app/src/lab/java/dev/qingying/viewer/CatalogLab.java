@@ -16,7 +16,7 @@ final class CatalogLab {
 
     CatalogLab(Lab lab){
         this.lab=lab;a=lab.a;
-        home=new HomePanel(a.main,(source,page)->Collections.singletonList(Lab.item(802)),this::load);
+        home=new HomePanel(a.main,(source,request)->Collections.singletonList(Lab.item(802)),this::load);
         anime=home.pages[HomePanel.ANIMATION];film=home.pages[HomePanel.CINEMA];
     }
     private void check(boolean pass,String name){lab.check(pass,name);}

@@ -26,6 +26,7 @@ public final class MainActivity extends Activity{
     private PageTransition transition;
     int top,bottom,keyboardHeight;
     @Override protected void onCreate(Bundle state){
+        FeedSource.device(Build.MODEL,Build.VERSION.RELEASE);
         lib=new Library(this);
         if(AppearancePage.night(this))setTheme(R.style.QingYingDark);
         super.onCreate(state);Ui.init(this);
@@ -223,7 +224,10 @@ public final class MainActivity extends Activity{
         if(clip.kind.equals("season")){push(new SeasonPage(this,clip));return;}
         if(clip.kind.equals("creator")){Personal.author(this,clip);return;}
         if(!clip.bv.isEmpty()||clip.kind.equals("local")||clip.kind.equals("live")||clip.episodeId>0){
-            push(new VideoPage(this,clip),true,current() instanceof VideoPage);
+            if(current() instanceof VideoPage previous&&!previous.plain&&"video".equals(clip.kind)
+                    &&!clip.bv.isEmpty()&&!clip.bv.equals(previous.clip.bv)){
+                previous.visitVideo(clip);
+            }else push(new VideoPage(this,clip),true,current() instanceof VideoPage);
         }
     }
     void search(String query){push(new SearchPage(this,query));}

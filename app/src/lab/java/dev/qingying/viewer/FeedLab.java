@@ -28,7 +28,8 @@ final class FeedLab {
         lane=panel.pages[HomePanel.RECOMMEND];
     }
     private void check(boolean ok,String what){lab.check(ok,what);}
-    private List<Clip> load(FeedSource source,int pg)throws Exception{
+    private List<Clip> load(FeedSource source,FeedSource.Request request)throws Exception{
+        int pg=request.number()-1;
         requests.add(source.id+":"+pg);
         if(source==APP&&appRequests++==0){
             // Reproduce a delayed response already in flight during two changes of source.
@@ -66,14 +67,14 @@ final class FeedLab {
             check(panel.setSource(WEB)&&storage.feedSource()==WEB,"Immediate, persisted web switch");
             lab.await(()->!lane.loading,()->{
                 check(lane.records.size()==10&&item(0,400)&&lane.page==0,"Ten initial web recommendations");
-                check(storage.p.getInt(WEB.cursor(storage.user),-1)==1,"Cursor persisted");
+                check(lane.feedSession.prepare(true,0,"",2,0).number()==2,"Web sequence advanced");
                 lane.load(false);
                 lab.await(()->!lane.loading,()->{
                     check(lane.records.size()==22&&item(10,401)&&lane.page==1,"Web append");
                     check(markerRow()<0,"No previous batch marker on initial load or append");
                     panel.reload();
                     lab.await(()->!lane.loading,()->{
-                        check(lane.records.size()==20&&item(0,402)&&item(10,400)&&item(19,9400)&&lane.page==2,
+                        check(lane.records.size()==20&&item(0,402)&&item(10,400)&&item(19,9400)&&lane.page==0,
                             "Refresh keeps only the previous ten behind ten unique videos");
                         int columns=panel.single?1:Cards.columns(a);
                         check(markerRow()==(10+columns-1)/columns,"Full-width refresh marker after the new batch");
@@ -101,11 +102,11 @@ final class FeedLab {
             check(item(0,402)&&item(10,400)&&lane.records.size()==20&&panel.source==WEB,"Loading target cache, no data from previous source");
             lab.await(()->!lane.loading,()->{
                 check(item(0,402)&&lane.info.contains("Web 端")&&lane.failedRefresh,"Failure keeps target feed and says which source failed");
-                check(storage.p.getInt(WEB.cursor(storage.user),-1)==3,"No cursor advance on network failure");
+                check(lane.feedSession.prepare(true,0,"",2,0).number()==1,"New Web session, no advance on failure");
                 fail=false;panel.reload();
                 lab.await(()->!lane.loading,()->{
-                    check(item(0,403)&&item(10,402)&&lane.records.size()==20&&lane.page==3,"Retry after failure");
-                    check(requests.equals(Arrays.asList("app:0","web:0","web:1","web:2","app:0","app:1","web:3","web:3")),"Unexpected fallback or duplicate fetch");
+                    check(item(0,400+10000)&&item(10,402)&&lane.records.size()==20&&lane.page==1,"Retry with a fresh cursor and refill duplicates");
+                    check(requests.equals(Arrays.asList("app:0","web:0","web:1","web:2","app:0","app:1","web:0","web:0","web:1")),"Unexpected fallback or duplicate fetch");
                     for(HomePanel.Lane section:panel.pages)section.clear();
                     a.stack.removeView(panel);
                     storage.p.edit().putString(FeedSource.PREFERENCE,previous).apply();
@@ -117,7 +118,7 @@ final class FeedLab {
     private void parse(){
         try{
             JSONObject card=new JSONObject().put("card_type","small_cover_v2").put("card_goto","av").put("can_play",1)
-                .put("title","移动端视频").put("cover","//example.invalid/image").put("param","170001")
+                .put("idx",3200000000L).put("title","移动端视频").put("cover","//example.invalid/image").put("param","170001")
                 .put("args",new JSONObject().put("up_name","演示").put("up_id",26).put("tname","动画"))
                 .put("player_args",new JSONObject().put("cid",863).put("duration",85))
                 .put("cover_left_text_1","15.1万").put("cover_left_text_2","7,449")
@@ -129,7 +130,7 @@ final class FeedLab {
             List<Clip> data=FeedCards.parse(APP,new JSONObject().put("items",apps));
             check(data.size()==1,"Reject duplicates, promotions and unplayable entries");
             Clip clip=data.get(0);
-            check(clip.bv.equals("BV17x411w7KC")&&clip.cid==863&&clip.duration==85,"Mobile playback identifiers");
+            check(clip.feedIndex==3200000000L&&clip.bv.equals("BV17x411w7KC")&&clip.cid==863&&clip.duration==85,"Mobile playback identifiers");
             check(clip.mid==26&&"演示".equals(clip.author)&&"动画".equals(clip.zone),"Mobile owner and zone");
             check(clip.views==151000&&clip.dm==7449&&clip.likes==630000&&clip.orientation==2,"Mobile tags and counters");
             check(clip.cover.equals("https://example.invalid/image")&&clip.url().contains(clip.bv),"HTTPS cover and canonical share");

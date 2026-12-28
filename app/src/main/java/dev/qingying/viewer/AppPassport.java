@@ -122,7 +122,7 @@ final class AppPassport {
                 }else if(!tokenOp&&action!=Action.COIN&&action!=Action.LIKE){
                     values.put("mobi_app",app);
                     values.put("platform","android");
-                    values.put("build",content?Constants.APP_BUILD:"2001100");
+                    values.put("build",feed?FeedSource.BUILD:content?Constants.APP_BUILD:"2001100");
                 }
                 values.put("ts",Long.toString(AppGrant.now()));
                 headers=new Headers.Builder().add("env","prod")

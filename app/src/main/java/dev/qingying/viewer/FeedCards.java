@@ -34,6 +34,7 @@ final class FeedCards {
         if(row.optInt("can_play")!=1)return null;
         JSONObject video=row.optJSONObject("player_args"),args=row.optJSONObject("args"),stat=row.optJSONObject("stat");
         Clip c=new Clip();
+        c.feedIndex=Math.max(0,row.optLong("idx"));
         c.aid=video==null?0:video.optLong("aid");
         if(c.aid<=0&&args!=null)c.aid=args.optLong("aid");
         if(c.aid<=0)c.aid=row.optLong("param",row.optLong("aid"));

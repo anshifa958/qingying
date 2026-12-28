@@ -33,7 +33,7 @@ final class VideoPage extends Page{
     boolean detailed,expanded,plain;
     private Session viewer=Session.active;
     private boolean changingEpisode;
-    private int resumeAfterLive=-1;
+    private int resumeAfterVideo=-1;
     int detailGeneration;
     private int countRequest;
     // Give a fast response time to replace the previous numbers in a single frame.
@@ -46,7 +46,7 @@ final class VideoPage extends Page{
     private CachePanel cachePanel;
     ChapterPanel chapterPanel;
     private EpisodePicker picker;
-    private LinearLayout byline,parts,topics;
+    private LinearLayout byline,parts;
     private Summary summary;
     private TextView bylineDetail,collectionIndex;
     private Clip shown;
@@ -180,7 +180,7 @@ final class VideoPage extends Page{
     void openHost(){
         if(!current())return;
         if(clip.mid<=0){openWhenReady=true;resolveHost();return;}
-        a.push(new CreatorPage(a,clip.mid,clip.author,CreatorPage.UPLOADS));
+        a.push(new CreatorPage(a,clip.mid,clip.author,CreatorPage.HOME));
     }
     private void resolveHost(){
         if(hostLoading)return;
@@ -396,7 +396,6 @@ final class VideoPage extends Page{
                 if(queue.series())picker=new EpisodePicker(this);else queueStrip();
             }
             parts=col(a);info.addView(parts,lin(M,W));
-            topics=col(a);info.addView(topics,lin(M,W));
             divider(info,0);
             if(related.getParent()!=null)((ViewGroup)related.getParent()).removeView(related);
             info.addView(related,lin(M,W));
@@ -405,7 +404,7 @@ final class VideoPage extends Page{
             drawByline();
         }else if(clip.episodeId>0&&bylineDetail!=null)bylineDetail.setText(episodeLabel());
         shown=clip;shownQueue=queue;
-        summary.bind();drawPartStrip();drawTopic();
+        summary.bind();drawPartStrip();
         revealDetails();
     }
     private String episodeLabel(){return clip.zone.isEmpty()?"剧集详情":"剧集详情 · "+clip.zone;}
@@ -416,7 +415,8 @@ final class VideoPage extends Page{
             FrameLayout portrait=new FrameLayout(a);CreatorAvatar face=new CreatorAvatar(a,clip.avatar,clip.verification);
             portrait.addView(face,pos(ux(56),ux(56),CENTER,0,0));up.addView(portrait,lin(ux(56),dp(42)));
             LinearLayout name=col(a);pad(name,11,0,5,0);name.setGravity(CENTER_VERTICAL);
-            name.addView(text(a,clip.author,12.8f,PINK),lin(M,ux(35)));
+            TextView username=text(a,clip.author,12.8f,PINK);
+            name.addView(username,lin(W,ux(35)));
             boolean episode=clip.episodeId>0;
             TextView counts=bylineDetail=text(a,episode?episodeLabel():
                     clip.zone.isEmpty()?"查看个人空间":clip.zone+"分区",11,muted);
@@ -436,8 +436,15 @@ final class VideoPage extends Page{
                     portrait.setLayoutParams(lin(dp(52),dp(42)));pad(name,6,0,5,0);
                 },ignored->{});
             }
-            up.addView(name,weight(0,M));click(up,()->{
-                if(!episode){Personal.author(a,clip);return;}
+            up.addView(name,weight(0,M));
+            if(!episode){
+                Runnable profile=()->{
+                    if(clip.mid>0)a.push(new CreatorPage(a,clip.mid,clip.author,CreatorPage.HOME));
+                    else Personal.author(a,clip);
+                };
+                face.setContentDescription(clip.author+"，查看个人空间");
+                click(face,profile);click(username,profile);
+            }else click(up,()->{
                 if(a.pages.size()>1&&a.pages.get(a.pages.size()-2) instanceof SeasonPage){a.pop();return;}
                 if(clip.seasonId>0){
                     Clip show=new Clip();show.kind="season";show.aid=clip.seasonId;show.episodeId=clip.episodeId;show.explicitPage=true;
@@ -632,18 +639,6 @@ final class VideoPage extends Page{
             parts.addView(wrapper,marg(M,ux(109),0,ux(7),0,ux(7)));drawParts();
         }
     }
-    private void drawTopic(){
-        topics.removeAllViews();
-        LinearLayout zones=row(a);pad(zones,12,0,12,0);
-        TextView z=label(a,"",12,link);z.setBackground(round(pale,24));pad(z,10,0,10,0);
-        zones.addView(z,lin(W,ux(50)));topics.addView(zones,lin(M,ux(91)));
-        String def=clip.episodeId>0?"":clip.zone,bv=clip.bv;
-        zones.setVisibility(def.isEmpty()?GONE:VISIBLE);z.setText("#  "+def+"  ›");click(z,()->a.search(def));
-        if(!bv.isEmpty())request(()->Bili.topic(bv),topic->{
-            if(topic.isEmpty()||zones.getParent()!=topics)return;
-            z.setText("#  "+topic+"  ›");zones.setVisibility(VISIBLE);click(z,()->a.search(topic));
-        },s->{});
-    }
     static int[] actionOrder(Clip item){
         return item.episodeId>0?new int[]{0,2,3,5,4}:new int[]{0,1,2,3,4};
     }
@@ -814,16 +809,21 @@ final class VideoPage extends Page{
         return comments!=null&&comments.closeThread();
     }
     void visitBroadcast(Clip room){
-        if(!current()||room.mid!=clip.mid)return;
-        // The live player takes audio focus. Remember the intent before either player changes it.
-        resumeAfterLive=player.engine.getPlayWhenReady()&&!player.finished&&!player.casting.active()
+        if(current()&&room.mid==clip.mid)visitVideo(room);
+    }
+    void visitVideo(Clip next){
+        // Only the immediate parent needs a warm decoder for the back transition.
+        int parent=a.pages.size()-2;
+        if(parent>=0&&a.pages.get(parent) instanceof VideoPage older)older.player.park();
+        // Remember playback intent before the next player takes audio focus.
+        resumeAfterVideo=player.engine.getPlayWhenReady()&&!player.finished&&!player.casting.active()
             ?player.transportRevision:-1;
-        a.push(new VideoPage(a,room));
+        a.push(new VideoPage(a,next));
     }
     @Override void onForeground(){
-        if(resumeAfterLive==player.transportRevision&&viewer==Session.active&&!player.finished&&!player.casting.active())
+        if(resumeAfterVideo==player.transportRevision&&viewer==Session.active&&!player.finished&&!player.casting.active())
             player.keepPlaying=true;
-        resumeAfterLive=-1;
+        resumeAfterVideo=-1;
         a.systemBars(player.full,true);if(!changingEpisode)player.resume();
         if(livePanel!=null)livePanel.resume();
     }

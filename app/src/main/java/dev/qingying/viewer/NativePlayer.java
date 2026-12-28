@@ -61,6 +61,7 @@ final class NativePlayer extends FrameLayout implements Player.Listener {
     boolean full,auto,comments,inPip,entered,foreground,waiting,ready,finished;
     boolean local,live;
     boolean keepPlaying,held,locked;
+    private boolean parked;
     int generation,selected,target,audio,mirror,scaleMode;
     long lastTick,lastMark=-1,lastPosition,seekWhenReady;
     float rate,ratio=16/9f;
@@ -251,6 +252,7 @@ final class NativePlayer extends FrameLayout implements Player.Listener {
         early=new EarlySource(hint,Streams.setting(lib,Streams.VIDEO));
     }
     private void resetMedia(){
+        parked=false;
         buffer.reset();
         cancelProbe();videoRoutes.clear();audioRoutes.clear();failedDecoders.clear();stayHls=automaticSource=false;
         startup=null;firstPrepare=-1;directLive=false;livePlaylist=null;stall=null;backupPending=false;
@@ -1352,8 +1354,17 @@ final class NativePlayer extends FrameLayout implements Player.Listener {
         if(on){if(keepPlaying)resumeEngine();startTicker();controls.update();}
         else if(a.foreground)resume();else postDelayed(()->{if(!disposed&&!a.foreground&&!inPip)suspend();},300);
     }
+    // stop() frees the decoder and buffer but keeps the media and its exact position.
+    void park(){
+        if(disposed||parked||canPlay()||!prepared||finished||casting.active()||backupPending)return;
+        parked=true;engine.stop();
+    }
     void resume(){
         if(disposed)return;
+        if(parked){
+            parked=false;
+            if(prepared&&identity==Session.active)engine.prepare();
+        }
         foreground=true;casting.resume();visualMode();captions.resume();startTicker();
         if(sequence.timedOut(SystemClock.elapsedRealtime()))halt.run();
         if(prepared&&keepPlaying&&!finished&&!casting.active())resumeEngine();

@@ -60,8 +60,9 @@ final class CommentsView extends LinearLayout{
     private LinearLayout inputBar(TextView hint,Runnable open){
         LinearLayout input=row(a);pad(input,12,0,8,0);
         hint.setBackground(round(back,24));pad(hint,12,0,10,0);
-        input.addView(hint,weight(0,ux(58)));input.addView(icon(a,"dm",muted,21),lin(ux(72),M));
-        click(input,open);return input;
+        input.addView(hint,weight(0,ux(58)));click(hint,open);
+        input.addView(button(a,"dm",muted,21,"写评论",open),lin(ux(72),M));
+        return input;
     }
     ReplyTarget target(){return post!=null?post.target:ReplyTarget.video(video.clip);}
     void write(){Interactions.reply(this,null);}
@@ -208,22 +209,21 @@ final class CommentsView extends LinearLayout{
         if(SentPosts.mine(item,viewer))badge(names,"我",PINK);
         inside.addView(names,lin(M,inThread?dp(20):ux(32)));
         if(uid>0){
-            Runnable profile=()->{if(detail!=null)detail.dismiss();a.push(new CreatorPage(a,uid,name));};
-            click(face,profile);click(names,profile);
+            Runnable profile=()->{if(detail!=null)detail.dismiss();a.push(new CreatorPage(a,uid,name,CreatorPage.HOME));};
+            click(face,profile);click(user,profile);
         }
         inside.addView(new TimeLabel(a,item),lin(M,inThread?dp(16):ux(34)));
         SpannableStringBuilder styled=new SpannableStringBuilder();
         if(pinned){styled.append("置顶  ");styled.setSpan(new ForegroundColorSpan(PINK),0,2,Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);}
         int offset=styled.length();styled.append(msg);
         Runnable respond=()->reply(item,root);
-        click(wrapper,respond);
         TextView text=multi(text(a,styled,inThread?15:14.3f,ink),10);text.setLineSpacing(dp(3),1);
         if(inThread)text.setMinHeight(dp(21.5f));
         rich(text,item,offset,detail,respond);
         if(styled.length()>0)inside.addView(text,marg(M,W,0,dp(inThread?12:8),0,inThread?0:dp(5)));
         if(msg.length()>100||msg.indexOf('\n')>=0){
             TextView expand=text(a,"展开",13,commentLink);click(expand,()->{boolean open=text.getMaxLines()==10;text.setMaxLines(open?500:10);expand.setText(open?"收起":"展开");});
-            inside.addView(expand,lin(M,dp(28)));
+            inside.addView(expand,lin(W,dp(28)));
             text.post(()->{if(text.getLayout()!=null&&text.getLayout().getLineCount()>0&&text.getLayout().getEllipsisCount(text.getLayout().getLineCount()-1)==0&&text.getLineCount()<10)expand.setVisibility(GONE);});
         }
         PhotoGrid.attach(owner,inside,pictures,detail==null?null:detail::dismiss,true);
@@ -299,8 +299,9 @@ final class CommentsView extends LinearLayout{
                 TextView quote=multi(text(a,s,14,ink),2);pad(quote,0,3,0,3);preview.addView(quote,lin(M,W));
                 rich(quote,reply,prefix.length(),null,openThread);
             }
-            preview.addView(text(a,"共"+count+"条回复  ›",13,commentLink),lin(M,dp(26)));
-            click(preview,openThread);host.addView(preview,marg(M,W,0,dp(4),0,dp(4)));
+            TextView more=text(a,"共"+count+"条回复  ›",13,commentLink);
+            click(more,openThread);preview.addView(more,lin(W,dp(26)));
+            host.addView(preview,marg(M,W,0,dp(4),0,dp(4)));
         }
     }
     private void remember(JSONObject user){

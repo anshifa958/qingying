@@ -33,7 +33,7 @@ foreach($module in @('com.squareup.okhttp3\okhttp\4.12.0','com.squareup.okio\oki
 $src=Join-Path $project 'app\src\main\java\dev\qingying\viewer'
 $lab=Join-Path $project 'app\src\lab\java\dev\qingying\viewer'
 $files=@('LoginPolicy','LoginState','FormState','LoginFields','LoginPage','SignInPanel','SafetyCheck',
-         'Constants','AppSign','PiliSigner','AppPassport','PassportForms','Passport','AppGrant','Session','Account','Personal','SettingsPage','MainPage',
+         'Constants','FeedSource','FeedBatch','FeedCards','Clip','Bili','AppSign','PiliSigner','AppPassport','PassportForms','Passport','AppGrant','Session','Account','Personal','SettingsPage','MainPage',
          'ScanCode','ScanApproval','ScanReader','ScanPage') |
     ForEach-Object {Join-Path $src "$_.java"}
 $files+=@('AppGrantLab','LoginLab','PassportProtocolLab') | ForEach-Object {Join-Path $lab "$_.java"}

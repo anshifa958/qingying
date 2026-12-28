@@ -39,10 +39,11 @@ final class LiveRoomPanel extends LinearLayout implements LiveChat.Listener {
         header.addView(face,lin(dp(34),dp(34)));
         LinearLayout meta=col(a);pad(meta,10,0,3,0);
         host=strong(text(a,Clip.or(page.clip.author,page.clip.title),14,ink));
-        meta.addView(host,lin(M,dp(22)));
+        meta.addView(host,lin(W,dp(22)));
         state=text(a,"正在获取直播间信息",11.5f,sub);
         meta.addView(state,lin(M,dp(19)));header.addView(meta,weight(0,W));
-        click(header,page::openHost);
+        face.setContentDescription("主播主页");
+        click(face,page::openHost);click(host,page::openHost);
         header.addView(button(a,"settings",sub,19,"直播弹幕设置",()->page.player.barrage.settings(page.player)),lin(dp(46),M));
         addView(header,lin(M,dp(58)));divider(this,14);
         FrameLayout region=new FrameLayout(a);region.setBackgroundColor(pale);

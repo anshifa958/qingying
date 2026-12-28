@@ -15,6 +15,7 @@ final class FeedRows extends LinearLayout {
     private final Runnable onHide,onRefresh;
     private int columns,kind,boundary;
     private boolean scheduled;
+    java.util.function.LongConsumer onVisible;
     private static final int LIVE=0,TILES=1,SINGLE=2,POPULAR=3;
 
     FeedRows(MainActivity a,PullScroll scroll,Runnable onHide,Runnable onRefresh){
@@ -75,6 +76,8 @@ final class FeedRows extends LinearLayout {
             if(slot.getHeight()==0)continue;
             boolean visible=slot.getBottom()>=y-pad&&slot.getTop()<=y+h+pad;
             slot.display(visible);
+            if(onVisible!=null&&isShown()&&slot.getBottom()>y&&slot.getTop()<y+h)
+                for(Clip clip:slot.data)onVisible.accept(clip.aid);
         }
     }};
     @Override protected void onAttachedToWindow(){super.onAttachedToWindow();schedule();}

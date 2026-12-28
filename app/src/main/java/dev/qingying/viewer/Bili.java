@@ -350,9 +350,9 @@ final class Bili {
             if(c!=null&&!c.title.isEmpty()&&ids.add(c.key()))list.add(c);
         }return list;
     }
-    static List<Clip> feed(FeedSource source,int page)throws Exception{
-        JSONObject response=source==FeedSource.APP?checked(appApi(AppPassport.Action.FEED,source.request(page,null)))
-            :webRead((mix,now)->source.request(page,fields->Wbi.query(fields,mix,now)));
+    static List<Clip> feed(FeedSource source,FeedSource.Request request)throws Exception{
+        JSONObject response=source==FeedSource.APP?checked(appApi(AppPassport.Action.FEED,source.request(request,null)))
+            :webRead((mix,now)->source.request(request,fields->Wbi.query(fields,mix,now)));
         return FeedCards.parse(source,response.optJSONObject("data"));
     }
     static List<Clip> popular(int pg)throws Exception{
@@ -543,13 +543,5 @@ final class Bili {
     static String online(String bv,long cid)throws Exception{
         String s=get("/x/player/online/total?bvid="+Uri.encode(bv)+"&cid="+cid).getJSONObject("data").optString("total","");
         return s.matches("[0-9.万亿+]{1,12}")?s+"人正在看":"";
-    }
-    static String topic(String bv)throws Exception{
-        JSONArray items=get("/x/tag/archive/tags?bvid="+Uri.encode(bv)).getJSONArray("data");
-        for(int i=0;i<items.length();i++){
-            JSONObject item=items.optJSONObject(i);
-            if(item!=null&&item.optInt("type")==4)return Clip.field(item,"tag_name");
-        }
-        return "";
     }
 }

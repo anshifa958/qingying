@@ -119,7 +119,7 @@ final class HomePanel extends FrameLayout{
     static final int LIVE=0,RECOMMEND=1,ANIMATION=2,CINEMA=3,HOT=4;
     static final String[] NAMES={"直播","推荐","动画","影视","热门"};
     final Lane[] pages=new Lane[NAMES.length];
-    interface Recommendations {List<Clip> load(FeedSource source,int page)throws Exception;}
+    interface Recommendations {List<Clip> load(FeedSource source,FeedSource.Request request)throws Exception;}
     private final Recommendations fetchFeed;
     private final HomeShows.Source fetchChannel;
     FeedSource source;
@@ -141,6 +141,7 @@ final class HomePanel extends FrameLayout{
             lane.records.addAll(old.records);lane.info=old.info;
             lane.previousStart=old.previousStart;lane.previousEnd=old.previousEnd;
             if(lane.liveHeader!=null)lane.liveHeader.copyFrom(old.liveHeader);
+            lane.feedSession=old.feedSession;
             lane.started=true;lane.page=old.page;lane.finished=old.finished;lane.failedRefresh=old.failedRefresh;
             if(lane.shows!=null)lane.shows.copyFrom(old.shows);else lane.draw();
             lane.restoreScroll(Math.max(old.scroll.getScrollY(),old.pendingY));
@@ -287,6 +288,7 @@ final class HomePanel extends FrameLayout{
         int previousStart,previousEnd;
         boolean started,loading,finished;
         int page,pendingY;
+        FeedSource.Sequence feedSession=new FeedSource.Sequence();
         void restoreScroll(int y){
             if(y<=0)return;
             pendingY=y;
@@ -307,7 +309,7 @@ final class HomePanel extends FrameLayout{
         }
         void clear(){
             cancel();task=null;started=finished=failedRefresh=false;page=pendingY=0;info="";
-            previousStart=previousEnd=0;
+            previousStart=previousEnd=0;feedSession=new FeedSource.Sequence();
             scroll.smoothScrollBy(0,0);scroll.scrollTo(0,0);
             if(shows!=null)shows.clear();
             if(liveHeader!=null)liveHeader.clear();
@@ -324,6 +326,9 @@ final class HomePanel extends FrameLayout{
             scroll=new PullScroll(a);scroll.setFillViewport(false);
             scroll.setBackgroundColor(i==RECOMMEND||i==LIVE?back:paper);
             content=col(a);items=col(a);tail=col(a);rows=new FeedRows(a,scroll,this::draw,()->reload(true));
+            if(index==RECOMMEND)rows.onVisible=aid->{
+                if(source==FeedSource.WEB&&owner.current()&&deck.active==RECOMMEND)feedSession.visible(aid);
+            };
             content.addView(space(a),lin(M,ux(105)));scroll.setup(content,1,()->{if(index==deck.active)reload();});
             scroll.indicator=this::pull;
             liveHeader=i==LIVE?new LiveHeader(owner):null;
@@ -353,7 +358,7 @@ final class HomePanel extends FrameLayout{
             if(owner.ended||(!refresh&&(loading||finished)))return;
             if(refresh){if(loading)cancel();finished=false;}
             int pg=refresh?1:page+1;
-            if(index==RECOMMEND)pg=refresh?source.first(a.lib.p.getInt(source.cursor(ownerId),0)):FeedSource.next(page);
+            if(index==RECOMMEND)pg=refresh?0:FeedSource.next(page);
             loading=true;info="";tail.removeAllViews();tail.addView(busy(a),lin(M,dp(70)));
             if(refresh&&records.isEmpty())skeleton();
             else if(refresh)showSpinner();
@@ -369,11 +374,32 @@ final class HomePanel extends FrameLayout{
             return skip.contains(c.key())||a.lib.feedback("mid",Long.toString(c.mid))
                 ||!c.zone.isEmpty()&&a.lib.feedback("zone",c.zone);
         }
+        private String network(){
+            android.net.ConnectivityManager manager=a.getSystemService(android.net.ConnectivityManager.class);
+            if(manager==null)return "";
+            try{
+                android.net.NetworkCapabilities caps=manager.getNetworkCapabilities(manager.getActiveNetwork());
+                if(caps!=null){
+                    if(caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI))return "wifi";
+                    if(caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR))return "mobile";
+                }
+            }catch(SecurityException ignored){}
+            return "";
+        }
         void fetch(boolean refresh,int pg,FeedBatch<Clip> batch,int stamp){
             FeedSource requested=source;
             String account=ownerId;
-            task=owner.request(()->index==LIVE?Bili.live(pg):index==RECOMMEND?fetchFeed.load(requested,pg):Bili.popular(pg),list->{
+            // The international feed uses the leading card's idx, independent of pull direction.
+            Clip first=refresh?batch.firstNew():null;
+            if(first==null&&!records.isEmpty())first=records.get(0);
+            long anchor=requested==FeedSource.APP&&first!=null?first.feedIndex:0;
+            // Web top-ups are swaps. The phone endpoint fills a short batch with a continuation.
+            FeedSource.Request request=index==RECOMMEND?feedSession.prepare(
+                refresh&&(requested==FeedSource.WEB||pg==0),anchor,requested==FeedSource.APP?network():"",
+                single?1:Cards.columns(a),SystemClock.elapsedRealtime()):null;
+            task=owner.request(()->index==LIVE?Bili.live(pg):index==RECOMMEND?fetchFeed.load(requested,request):Bili.popular(pg),list->{
                 if(stale(stamp,requested,account))return;
+                if(request!=null)feedSession.accept(request);
                 if(batch.collect(pg,list)){
                     fetch(refresh,FeedSource.next(pg),batch,stamp);return;
                 }
@@ -388,7 +414,6 @@ final class HomePanel extends FrameLayout{
         private void publish(boolean refresh,FeedBatch<Clip> batch){
             loading=false;hideSpinner();
             page=batch.lastPage;
-            String cursor=index==RECOMMEND&&source==FeedSource.WEB?source.cursor(ownerId):null;
             failedRefresh=refresh&&!batch.hasContent();
             finished=index!=RECOMMEND&&!batch.hasContent();
             if(batch.hasContent()){
@@ -397,9 +422,8 @@ final class HomePanel extends FrameLayout{
                     previousStart=batch.addedCount();
                     previousEnd=records.size();
                 }
-                a.lib.saveFeed(cache(),records,cursor,FeedSource.next(page));
+                a.lib.saveFeed(cache(),records);
             }else{
-                if(cursor!=null)a.lib.p.edit().putInt(cursor,FeedSource.next(page)).apply();
                 if(refresh||index==RECOMMEND)info=records.isEmpty()?"暂时没有内容":"暂时没有新内容";
             }
             draw();

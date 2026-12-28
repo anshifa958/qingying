@@ -31,6 +31,7 @@ final class FeedBatch<T> {
         }
         return recommend&&pages<MAX_PAGES&&visible<(refresh?REFRESH_SIZE:1);
     }
+    T firstNew(){return fresh.isEmpty()?null:fresh.get(0);}
     boolean hasContent(){return visible>0;}
     // Includes hidden cards, so the boundary survives hide/undo and partial responses.
     int addedCount(){return fresh.size();}

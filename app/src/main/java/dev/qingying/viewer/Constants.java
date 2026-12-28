@@ -30,15 +30,20 @@ public final class Constants {
     public static final String statistics =
             "{\"appId\":5,\"platform\":3,\"version\":\"2.0.1\",\"abtest\":\"\"}";
 
-    // App content requests share a build. Only the home feed uses the international identifier.
+    // The international home feed has its own build and version.
     static final String APP_MOBILE="android", APP_BUILD="8430300", APP_VERSION="8.43.0";
-    static String appAgent(String mobile){
-        return "Mozilla/5.0 BiliDroid/"+APP_VERSION+" (bbcallen@gmail.com) os/android model/android mobi_app/"+mobile
-            +" build/"+APP_BUILD+" channel/master innerVer/"+APP_BUILD+" osVer/15 network/2";
+    static String appAgent(String mobile,String build,String version){
+        return appAgent(mobile,build,version,"android","15");
     }
-    public static final String userAgentApp = appAgent(APP_MOBILE);
-    public static final String statisticsApp =
-            "{\"appId\":1,\"platform\":3,\"version\":\""+APP_VERSION+"\",\"abtest\":\"\"}";
+    static String appAgent(String mobile,String build,String version,String model,String os){
+        return "Mozilla/5.0 BiliDroid/"+version+" (bbcallen@gmail.com) os/android model/"+model+" mobi_app/"+mobile
+            +" build/"+build+" channel/master innerVer/"+build+" osVer/"+os+" network/2";
+    }
+    public static final String userAgentApp = appAgent(APP_MOBILE,APP_BUILD,APP_VERSION);
+    static String appStatistics(String version){
+        return "{\"appId\":1,\"platform\":3,\"version\":\""+version+"\",\"abtest\":\"\"}";
+    }
+    public static final String statisticsApp = appStatistics(APP_VERSION);
 
     // 请求头模板。此处不执行网络请求。
     public static final Map<String, String> baseHeaders;

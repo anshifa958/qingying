@@ -161,13 +161,10 @@ final class Library {
     }
     FeedSource feedSource(){return FeedSource.saved(setting(FeedSource.PREFERENCE));}
     List<Clip> recommendations(){return list(feedSource().cache(user));}
-    void saveFeed(String k,List<Clip> list){saveFeed(k,list,null,0);}
-    void saveFeed(String k,List<Clip> list,String cursor,int next){
+    void saveFeed(String k,List<Clip> list){
         JSONArray arr=new JSONArray();int count=0;
         for(Clip c:list){if(count++>=32)break;arr.put(c.encode());}
-        SharedPreferences.Editor edit=p.edit().putString(k,arr.toString()).putLong(k+".time",System.currentTimeMillis());
-        if(cursor!=null)edit.putInt(cursor,next);
-        edit.apply();
+        p.edit().putString(k,arr.toString()).putLong(k+".time",System.currentTimeMillis()).apply();
     }
     void clear(String k){if(!unavailable(k))p.edit().remove(scoped(k)).apply();}
     List<String> terms(){List<String> lines=new ArrayList<>();JSONArray words=array("terms");

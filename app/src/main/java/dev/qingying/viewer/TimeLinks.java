@@ -54,6 +54,7 @@ final class TimeLinks {
                 View focused=view.getRootView().findFocus();
                 tap=!(focused instanceof TextView other&&other.hasSelection());
                 x=event.getX();y=event.getY();
+                tap=tap&&onText(text,x,y);
             }else if(tap){
                 float dx=event.getX()-x,dy=event.getY()-y;
                 if(action==MotionEvent.ACTION_CANCEL||action==MotionEvent.ACTION_POINTER_DOWN||
@@ -69,17 +70,23 @@ final class TimeLinks {
             }
             return false;
         }
-        private void activate(TextView view,float x,float y){
-            if(!view.isShown()||!view.hasWindowFocus()||view.hasSelection())return;
+        // getOffsetForPosition clamps taps in empty space to the nearest character.
+        // Check the actual touched line first, including short lines inside a long comment.
+        private boolean onText(TextView view,float x,float y){
             Layout layout=view.getLayout();
+            if(layout==null)return false;
+            float horizontal=x-view.getTotalPaddingLeft()+view.getScrollX();
+            float vertical=y-view.getTotalPaddingTop()+view.getScrollY();
+            if(vertical<0||vertical>=layout.getHeight())return false;
+            int line=layout.getLineForVertical((int)vertical);
+            return horizontal>=layout.getLineLeft(line)&&horizontal<layout.getLineRight(line);
+        }
+        private void activate(TextView view,float x,float y){
+            if(!view.isShown()||!view.hasWindowFocus()||view.hasSelection()||!onText(view,x,y))return;
             int offset=view.getOffsetForPosition(x,y);
-            if(layout!=null&&offset>=0&&view.getText() instanceof Spanned text){
-                int line=layout.getLineForOffset(offset);
-                float horizontal=x-view.getTotalPaddingLeft()+view.getScrollX();
-                if(horizontal>=layout.getLineLeft(line)&&horizontal<=layout.getLineRight(line)){
-                    ClickableSpan[] links=text.getSpans(offset,offset,ClickableSpan.class);
-                    if(links.length>0){links[0].onClick(view);return;}
-                }
+            if(offset>=0&&view.getText() instanceof Spanned text){
+                ClickableSpan[] links=text.getSpans(offset,offset,ClickableSpan.class);
+                if(links.length>0){links[0].onClick(view);return;}
             }
             reply.run();
         }

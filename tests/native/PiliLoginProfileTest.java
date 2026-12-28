@@ -107,19 +107,19 @@ public final class PiliLoginProfileTest {
                 && "fixture-access".equals(l.get("access_key")) && l.size()==6 && l.containsKey("ts")
                 && l.get("sign").equals(recompute(l)),"App like form and signing profile");
 
-        HttpUrl target=HttpUrl.get(FeedSource.APP.request(0,webFields->{throw new AssertionError("Unexpected Web feed");}));
+        HttpUrl target=HttpUrl.get(FeedSource.APP.request(new FeedSource.Sequence().prepare(true,0,"wifi",2,1),webFields->{throw new AssertionError("Unexpected Web feed");}));
         FormBody.Builder requestFields=new FormBody.Builder().add("access_key","fixture-access");
         for(String name:target.queryParameterNames())requestFields.add(name,target.queryParameter(name));
         AppPassport.Prepared rec=client.authorize(AppPassport.Action.FEED,requestFields.build(),attempt);
         TreeMap<String,String> feed=fields(rec.fields);
         HttpUrl authorized=AppPassport.query(target,rec.fields);
         check("master".equals(authorized.queryParameter("channel"))&&"0".equals(authorized.queryParameter("disable_rcmd"))
-                &&Constants.statisticsApp.equals(authorized.queryParameter("statistics"))
+                &&FeedSource.STATISTICS.equals(authorized.queryParameter("statistics"))
                 &&authorized.queryParameterValues("statistics").size()==1,"Authorized feed preserves App metadata");
         check(h.get("buvid").equals(rec.headers.get("buvid")) && !feed.containsKey("buvid")
                 && "android".equals(feed.get("device_name")), "Feed reuses login buvid in header only");
-        check("android_i".equals(feed.get("mobi_app"))&&"8430300".equals(feed.get("build"))
-                &&"android_i".equals(rec.headers.get("app-key"))&&FeedSource.AGENT.equals(rec.headers.get("User-Agent"))
+        check("android_i".equals(feed.get("mobi_app"))&&"8230800".equals(feed.get("build"))
+                &&"android_i".equals(rec.headers.get("app-key"))&&FeedSource.agent().equals(rec.headers.get("User-Agent"))
                 &&"fixture-access".equals(feed.get("access_key"))&&feed.get("sign").equals(recompute(feed)),
                 "Recommendation profile independent from login");
         for(AppPassport.Action action:new AppPassport.Action[]{AppPassport.Action.CAST,AppPassport.Action.LIVE_FEED,AppPassport.Action.LIVE_AREA,
