@@ -17,6 +17,9 @@ final class TimeLinks {
         bind(v,duration,jump,null);
     }
     static void bind(TextView v,int duration,IntConsumer jump,Runnable reply){
+        bind(v,duration,jump,reply,false);
+    }
+    static void bind(TextView v,int duration,IntConsumer jump,Runnable reply,boolean preview){
         CharSequence content=v.getText();
         List<Timeline.Link> links=Timeline.links(content,duration);
         v.setTextIsSelectable(true);
@@ -24,7 +27,7 @@ final class TimeLinks {
             // Keep Android's selection movement method. LinkMovementMethod would
             // select an entire span on DOWN and follow it on UP after a long press.
             v.setLinksClickable(false);
-            v.setOnTouchListener(new CommentTap(v,reply));
+            v.setOnTouchListener(new CommentTap(v,reply,preview));
         }
         if(links.isEmpty()&&(!(content instanceof Spanned s)||s.getSpans(0,s.length(),ClickableSpan.class).length==0))return;
         SpannableString text=new SpannableString(content);
@@ -42,8 +45,10 @@ final class TimeLinks {
         private final Runnable reply;
         private final int slop;
         private float x,y;
-        private boolean tap;
-        CommentTap(TextView view,Runnable reply){
+        private final boolean preview;
+        private boolean tap,startedOnText;
+        CommentTap(TextView view,Runnable reply,boolean preview){
+            this.preview=preview;
             this.reply=reply;
             slop=ViewConfiguration.get(view.getContext()).getScaledTouchSlop();
         }
@@ -54,7 +59,8 @@ final class TimeLinks {
                 View focused=view.getRootView().findFocus();
                 tap=!(focused instanceof TextView other&&other.hasSelection());
                 x=event.getX();y=event.getY();
-                tap=tap&&onText(text,x,y);
+                startedOnText=onText(text,x,y);
+                tap=tap&&(preview||startedOnText);
             }else if(tap){
                 float dx=event.getX()-x,dy=event.getY()-y;
                 if(action==MotionEvent.ACTION_CANCEL||action==MotionEvent.ACTION_POINTER_DOWN||
@@ -65,7 +71,8 @@ final class TimeLinks {
                     // The first tap also focuses the selectable text. Let TextView
                     // finish that gesture before opening a composer or another page.
                     float upX=event.getX(),upY=event.getY();
-                    text.post(()->activate(text,upX,upY));
+                    boolean fromText=startedOnText;
+                    text.post(()->activate(text,upX,upY,fromText));
                 }
             }
             return false;
@@ -81,8 +88,13 @@ final class TimeLinks {
             int line=layout.getLineForVertical((int)vertical);
             return horizontal>=layout.getLineLeft(line)&&horizontal<layout.getLineRight(line);
         }
-        private void activate(TextView view,float x,float y){
-            if(!view.isShown()||!view.hasWindowFocus()||view.hasSelection()||!onText(view,x,y))return;
+        private void activate(TextView view,float x,float y,boolean fromText){
+            if(!view.isShown()||!view.hasWindowFocus()||view.hasSelection())return;
+            // A tap in preview whitespace opens the thread, never the nearest link.
+            if(!fromText||!onText(view,x,y)){
+                if(preview)reply.run();
+                return;
+            }
             int offset=view.getOffsetForPosition(x,y);
             if(offset>=0&&view.getText() instanceof Spanned text){
                 ClickableSpan[] links=text.getSpans(offset,offset,ClickableSpan.class);

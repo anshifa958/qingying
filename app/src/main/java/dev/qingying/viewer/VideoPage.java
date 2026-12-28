@@ -373,6 +373,9 @@ final class VideoPage extends Page{
     }
     @Override void relationChanged(long mid,int action){followControl.relationChanged(this,mid,action);}
     void timeLinks(TextView v,Runnable closeThread,Runnable reply){
+        timeLinks(v,closeThread,reply,false);
+    }
+    void timeLinks(TextView v,Runnable closeThread,Runnable reply,boolean preview){
         TimeLinks.bind(v,clip.duration,seconds->{
             if(ended||!current())return;
             if(!player.preparedForTouch()){toast(a,"视频还在加载中");return;}
@@ -381,7 +384,7 @@ final class VideoPage extends Page{
             if(player.seek(seconds*1000L)){
                 player.chrome.show(true);player.note("已跳转至 "+time(seconds));
             }
-        },reply);
+        },reply,preview);
     }
     void drawInfo(){
         boolean reuse=summary!=null&&summary.getParent()==info&&queue!=null&&queue.sameCatalogue(shownQueue)

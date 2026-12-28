@@ -219,11 +219,11 @@ final class CommentsView extends LinearLayout{
         Runnable respond=()->reply(item,root);
         TextView text=multi(text(a,styled,inThread?15:14.3f,ink),10);text.setLineSpacing(dp(3),1);
         if(inThread)text.setMinHeight(dp(21.5f));
-        rich(text,item,offset,detail,respond);
+        rich(text,item,offset,detail,respond,false);
         if(styled.length()>0)inside.addView(text,marg(M,W,0,dp(inThread?12:8),0,inThread?0:dp(5)));
         if(msg.length()>100||msg.indexOf('\n')>=0){
             TextView expand=text(a,"展开",13,commentLink);click(expand,()->{boolean open=text.getMaxLines()==10;text.setMaxLines(open?500:10);expand.setText(open?"收起":"展开");});
-            inside.addView(expand,lin(W,dp(28)));
+            inside.addView(expand,lin(M,dp(28)));
             text.post(()->{if(text.getLayout()!=null&&text.getLayout().getLineCount()>0&&text.getLayout().getEllipsisCount(text.getLayout().getLineCount()-1)==0&&text.getLineCount()<10)expand.setVisibility(GONE);});
         }
         PhotoGrid.attach(owner,inside,pictures,detail==null?null:detail::dismiss,true);
@@ -289,6 +289,7 @@ final class CommentsView extends LinearLayout{
         if(count>0){
             Runnable openThread=()->thread(item);
             LinearLayout preview=col(a);preview.setBackground(round(pale,5));pad(preview,12,6,10,6);
+            click(preview,openThread);
             for(int k=0;k<Math.min(2,nested.size());k++){
                 JSONObject reply=nested.get(k);
                 String author=Clip.field(reply.optJSONObject("member"),"uname"),say=readable(Clip.field(reply.optJSONObject("content"),"message"));
@@ -297,10 +298,10 @@ final class CommentsView extends LinearLayout{
                 SpannableString s=new SpannableString(prefix+say);
                 if(!author.isEmpty())s.setSpan(new ForegroundColorSpan(commentLink),0,author.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 TextView quote=multi(text(a,s,14,ink),2);pad(quote,0,3,0,3);preview.addView(quote,lin(M,W));
-                rich(quote,reply,prefix.length(),null,openThread);
+                rich(quote,reply,prefix.length(),null,openThread,true);
             }
             TextView more=text(a,"共"+count+"条回复  ›",13,commentLink);
-            click(more,openThread);preview.addView(more,lin(W,dp(26)));
+            click(more,openThread);preview.addView(more,lin(M,dp(26)));
             host.addView(preview,marg(M,W,0,dp(4),0,dp(4)));
         }
     }
@@ -309,7 +310,7 @@ final class CommentsView extends LinearLayout{
         long id=ReplyTarget.uid(user);String name=Clip.or(Clip.field(user,"uname"),Clip.field(user,"name"));
         if(id>0&&!name.isEmpty())authors.put(name,id);
     }
-    private void rich(TextView view,JSONObject item,int offset,ReplyThread detail,Runnable reply){
+    private void rich(TextView view,JSONObject item,int offset,ReplyThread detail,Runnable reply,boolean preview){
         JSONObject content=item.optJSONObject("content");if(content==null)return;
         JSONArray members=content.optJSONArray("members");
         for(int i=0;members!=null&&i<members.length();i++)remember(members.optJSONObject(i));
@@ -327,8 +328,8 @@ final class CommentsView extends LinearLayout{
             },names.start(),names.end(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
         view.setText(text);
-        if(video!=null)video.timeLinks(view,detail==null?null:detail::dismiss,reply);
-        else TimeLinks.bind(view,0,ignored->{},reply);
+        if(video!=null)video.timeLinks(view,detail==null?null:detail::dismiss,reply,preview);
+        else TimeLinks.bind(view,0,ignored->{},reply,preview);
         Emotes.bind(view,offset,Emotes.read(content.optJSONObject("emote")));
     }
     private static final java.util.regex.Pattern MENTION=java.util.regex.Pattern.compile(
