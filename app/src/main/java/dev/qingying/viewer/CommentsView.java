@@ -192,8 +192,7 @@ final class CommentsView extends LinearLayout{
         String name=member.optString("uname","用户"),message=content.optString("message","");
         JSONArray pictures=content.optJSONArray("pictures");
         final String msg=readable(message);
-        long participant=ReplyTarget.uid(item);
-        long uid=participant>0?participant:ReplyTarget.uid(member);
+        long uid=authorId(item);
         boolean uploader=uid>0&&uid==target().author;
         boolean inThread=detail!=null;
         LinearLayout wrapper=row(a);wrapper.setGravity(TOP);pad(wrapper,inThread?10:12,10,12,inThread?0:8);
@@ -282,6 +281,10 @@ final class CommentsView extends LinearLayout{
             if(time.next>0)postDelayed(this,time.next*1000-now);
         }
     }
+    private static long authorId(JSONObject reply){
+        long uid=ReplyTarget.uid(reply);
+        return uid>0?uid:ReplyTarget.uid(reply.optJSONObject("member"));
+    }
     private void preview(LinearLayout host,JSONObject item){
         host.removeAllViews();
         List<JSONObject> nested=a.account.sent.merge(target().query(),ReplyTarget.reply(item),item.optJSONArray("replies"));
@@ -296,7 +299,17 @@ final class CommentsView extends LinearLayout{
                 if(say.isEmpty())continue;
                 String prefix=author.isEmpty()?"":author+": ";
                 SpannableString s=new SpannableString(prefix+say);
-                if(!author.isEmpty())s.setSpan(new ForegroundColorSpan(commentLink),0,author.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                if(!author.isEmpty()){
+                    long uid=authorId(reply);
+                    s.setSpan(new ClickableSpan(){
+                        @Override public void updateDrawState(TextPaint p){p.setColor(commentLink);p.setUnderlineText(false);}
+                        @Override public void onClick(View v){
+                            if(!owner.current())return;
+                            if(uid>0)a.push(new CreatorPage(a,uid,author,CreatorPage.HOME));
+                            else openMention(author,null,CreatorPage.HOME);
+                        }
+                    },0,author.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                }
                 TextView quote=multi(text(a,s,14,ink),2);pad(quote,0,3,0,3);preview.addView(quote,lin(M,W));
                 rich(quote,reply,prefix.length(),null,openThread,true);
             }
@@ -335,9 +348,12 @@ final class CommentsView extends LinearLayout{
     private static final java.util.regex.Pattern MENTION=java.util.regex.Pattern.compile(
         "(?<![a-zA-Z0-9_.])@([\\p{L}\\p{N}_\\-·]{1,40})(?![\\p{L}\\p{N}_\\-·])");
     private void openMention(String name,ReplyThread detail){
+        openMention(name,detail,CreatorPage.UPLOADS);
+    }
+    private void openMention(String name,ReplyThread detail,int initial){
         if(!owner.current())return;
         Long id=authors.get(name);
-        if(id!=null){if(detail!=null)detail.dismiss();a.push(new CreatorPage(a,id,name));return;}
+        if(id!=null){if(detail!=null)detail.dismiss();a.push(new CreatorPage(a,id,name,initial));return;}
         // Preview replies often include only the parent's name. Never open a fuzzy match.
         int mark=generation;
         owner.request(()->{
@@ -348,7 +364,7 @@ final class CommentsView extends LinearLayout{
         },found->{
             if(!owner.current()||generation!=mark||detail!=null&&activeThread!=detail)return;
             if(found<=0){toast(a,"未找到该用户");return;}
-            authors.put(name,found);openMention(name,detail);
+            authors.put(name,found);openMention(name,detail,initial);
         },s->{if(owner.current())toast(a,s);});
     }
     static String readable(String s){
