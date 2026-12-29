@@ -149,10 +149,10 @@ final class NativePlayer extends FrameLayout implements Player.Listener {
         addView(output,pos(M,M,CENTER,0,0));
         cover=Photos.make(a,page.clip.cover);cover.setBackgroundColor(Color.BLACK);addView(cover,box(M,M));
         androidx.media3.common.util.Log.setLogLevel(androidx.media3.common.util.Log.LOG_LEVEL_OFF);
-        // Change the rate at the audio output, including samples already queued when the finger lifts.
+        // Let Media3 process speed changes without switching the AudioTrack playback rate.
         boolean livePlayer="live".equals(page.clip.kind);
         DefaultRenderersFactory renderers=new DefaultRenderersFactory(a)
-            .setEnableAudioOutputPlaybackParameters(!livePlayer);
+            .setEnableAudioOutputPlaybackParameters(false);
         engine=new ExoPlayer.Builder(a,renderers)
             .setLoadControl(loadControl(livePlayer,"local".equals(page.clip.kind),buffer))
             .setHandleAudioBecomingNoisy(true)
