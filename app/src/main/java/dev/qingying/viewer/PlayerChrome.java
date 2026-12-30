@@ -17,7 +17,7 @@ final class PlayerChrome extends FrameLayout {
     private final TextView chapterName;
     private final TextClock systemClock;
     final Glyph back,home,pip,more,toggle,expand,next,lock,dm,dmSettings,listen,cast,liveRefresh;
-    final TextView title,clock,toast,quality,speed,episodes,live,composer;
+    final TextView title,clock,toast,quality,speed,episodes,live,composer,skipButton;
     final SeekBar slider;
     final SeekPreview storyboard;
     private final View seekShade;
@@ -155,7 +155,10 @@ final class PlayerChrome extends FrameLayout {
         fast=row(a);fast.setBackground(round(0x66000000,16));pad(fast,11,0,11,0);
         fast.addView(new FastArrows(a),lin(dp(40),M));
         fast.addView(label(a,"倍速播放中",12.5f,WHITE),lin(W,M));
-        fast.setVisibility(INVISIBLE);addView(fast,pos(W,dp(30),TOP|CENTER_HORIZONTAL,0,dp(13)));
+        fast.setVisibility(INVISIBLE);addView(fast,pos(W,dp(30),TOP|CENTER_HORIZONTAL,0,0));
+        skipButton=label(a,"",13,WHITE);pad(skipButton,13,0,13,0);
+        skipButton.setBackground(round(0xb3232328,19));skipButton.setVisibility(GONE);
+        addView(skipButton,pos(W,dp(37),BOTTOM|RIGHT,dp(14),0));
         slop=ViewConfiguration.get(a).getScaledTouchSlop();
         detector=new GestureDetector(a,new GestureDetector.SimpleOnGestureListener(){
             @Override public boolean onDown(MotionEvent e){
@@ -459,6 +462,22 @@ final class PlayerChrome extends FrameLayout {
         top.setPadding((wide?dp(12):dp(3))+left,upper,(wide?dp(12):0)+right,0);
         FrameLayout.LayoutParams lockParams=(FrameLayout.LayoutParams)lock.getLayoutParams();
         if(lockParams.leftMargin!=dp(16)+left){lockParams.leftMargin=dp(16)+left;lock.setLayoutParams(lockParams);}
+    }
+    @Override protected void onLayout(boolean changed,int left,int top,int right,int bottom){
+        super.onLayout(changed,left,top,right,bottom);
+        int height=getHeight();
+        // Center the hint at 10% of the player in every orientation and window size.
+        int hintTop=Math.round(height*.10f-fast.getHeight()*.5f);
+        int safeTop=p.full&&safeT>0?safeT+fast.getHeight()/6:0;
+        fast.offsetTopAndBottom(Math.max(safeTop,hintTop)-fast.getTop());
+
+        if(skipButton.getVisibility()==VISIBLE){
+            // Keep the actual panel clear through its fade, including chapters and bottom insets.
+            int occupied=lower.getVisibility()==GONE?(p.full?safeB:0):height-lower.getTop();
+            int gap=Math.max(dp(62),occupied+dp(8));
+            skipButton.offsetTopAndBottom(height-gap-skipButton.getBottom());
+            if(p.full)skipButton.offsetLeftAndRight(-safeR);
+        }
     }
     @Override protected void onMeasure(int widthSpec,int heightSpec){
         int width=MeasureSpec.getSize(widthSpec);

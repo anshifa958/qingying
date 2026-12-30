@@ -53,7 +53,6 @@ final class NativePlayer extends FrameLayout implements Player.Listener {
     final PlayerChrome chrome;
     final View busy;
     final TextView alert;
-    private final TextView skipButton;
     final EpisodeSkips.Playback jumps=new EpisodeSkips.Playback();
     private boolean deferredCast,liveAfterCast;
     final Runnable dismiss=this::hideControls;
@@ -171,14 +170,11 @@ final class NativePlayer extends FrameLayout implements Player.Listener {
         captions=new CaptionLayer(page);addView(captions,box(M,M));
         busy=Ui.busy(a);addView(busy,pos(dp(52),dp(52),CENTER,0,0));
         chrome=new PlayerChrome(this);addView(chrome,box(M,M));
-        skipButton=label(a,"",13,WHITE);pad(skipButton,13,0,13,0);
-        skipButton.setBackground(round(0xb3232328,19));skipButton.setVisibility(GONE);
-        click(skipButton,()->{
+        click(chrome.skipButton,()->{
             EpisodeSkips.Mark mark=currentMark();
             if(mark!=null&&EpisodeSkips.mode(lib,mark.key())!=EpisodeSkips.OFF)jumpMark(mark);
-            else skipButton.setVisibility(GONE);
+            else chrome.skipButton.setVisibility(GONE);
         });
-        addView(skipButton,pos(W,dp(37),BOTTOM|RIGHT,dp(14),dp(62)));
         alert=multi(label(a,"",14,WHITE),4);pad(alert,14,9,14,9);alert.setMaxWidth(dp(304));alert.setBackground(round(0xc5222222,7));
         alert.setVisibility(GONE);addView(alert,pos(W,W,CENTER,0,0));
         if(auto&&!page.plain){
@@ -200,15 +196,15 @@ final class NativePlayer extends FrameLayout implements Player.Listener {
             jumpMark(mark);return;
         }
         if(behavior!=EpisodeSkips.BUTTON||locked||inPip||listening||!foreground){
-            skipButton.setVisibility(GONE);return;
+            chrome.skipButton.setVisibility(GONE);return;
         }
-        if(skipButton.getTag()!=mark){
-            skipButton.setTag(mark);skipButton.setText("跳过"+mark.name()+"  ›");
+        if(chrome.skipButton.getTag()!=mark){
+            chrome.skipButton.setTag(mark);chrome.skipButton.setText("跳过"+mark.name()+"  ›");
         }
-        skipButton.setVisibility(VISIBLE);
+        chrome.skipButton.setVisibility(VISIBLE);
     }
     private void jumpMark(EpisodeSkips.Mark mark){
-        skipButton.setVisibility(GONE);
+        chrome.skipButton.setVisibility(GONE);
         if(seek(mark.end)){
             jumps.skipped(mark);
             if(!inPip&&!listening)note("已跳过"+mark.name());
@@ -262,7 +258,7 @@ final class NativePlayer extends FrameLayout implements Player.Listener {
         stopPending();chrome.resetTouch();generation++;
         // stop() can invoke listeners immediately after the owner selected a different episode.
         ready=prepared=firstFrame=actualPlayback=finished=renewed=false;
-        jumps.reset();skipButton.setVisibility(GONE);
+        jumps.reset();chrome.skipButton.setVisibility(GONE);
         seekStarted=lastSeekMs=-1;
         if(held)longSpeed(false);
         engine.stop();engine.clearMediaItems();cover.setAlpha(1);
