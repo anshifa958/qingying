@@ -15,7 +15,7 @@ final class PlayerChrome extends FrameLayout {
     final LinearLayout top,lower,buttons,shortcuts,progressRow;
     private final LinearLayout chapterLink;
     private final TextView chapterName;
-    private final BatteryBadge battery;
+    private final TextClock systemClock;
     final Glyph back,home,pip,more,toggle,expand,next,lock,dm,dmSettings,listen,cast,liveRefresh;
     final TextView title,clock,toast,quality,speed,episodes,live,composer;
     final SeekBar slider;
@@ -49,8 +49,11 @@ final class PlayerChrome extends FrameLayout {
         back=button(a,"back",WHITE,22,"返回",a::goBack);top.addView(back,lin(dp(45),M));
         home=button(a,"home",WHITE,21,"返回首页",()->{if(p.full)p.fullscreen(false);a.home();});top.addView(home,lin(dp(41),M));
         title=text(a,"",14,WHITE);pad(title,4,0,5,0);title.setShadowLayer(3,0,1,0xb0000000);top.addView(title,weight(0,M));
-        battery=new BatteryBadge(a);battery.setVisibility(GONE);
-        top.addView(battery,lin(W,M));
+        systemClock=new TextClock(a);
+        styleText(systemClock,13,WHITE);pad(systemClock,4,0,6,0);
+        systemClock.setShadowLayer(3,0,1,0xb0000000);
+        systemClock.setVisibility(GONE);
+        top.addView(systemClock,lin(W,M));
         listen=button(a,"headset",WHITE,19,"后台听视频",()->p.backgroundEnabled(!p.backgroundEnabled()));
         top.addView(listen,lin(dp(41),M));
         cast=button(a,"castTV",WHITE,22,"投屏",p.casting::show);
@@ -475,7 +478,7 @@ final class PlayerChrome extends FrameLayout {
         shortcuts.setVisibility(p.full||p.live?VISIBLE:GONE);
         toggle.style(play?"pause":"play",WHITE);toggle.setContentDescription(play?"暂停":p.finished?"重播":"播放");
         title.setText(p.full?Clip.or(p.item().episode,p.item().title):"");
-        battery.setVisibility(p.full?VISIBLE:GONE);
+        systemClock.setVisibility(p.full?VISIBLE:GONE);
         home.setVisibility(p.full?GONE:VISIBLE);
         listen.setVisibility(p.full?GONE:VISIBLE);
         listen.tint(p.backgroundEnabled()?PINK:WHITE);listen.setSelected(p.backgroundEnabled());
