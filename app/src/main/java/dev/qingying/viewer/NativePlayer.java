@@ -1322,6 +1322,11 @@ final class NativePlayer extends FrameLayout implements Player.Listener {
             output.setClipBounds(dw>w||dh>h?new android.graphics.Rect(sx,sy,sx+Math.min(dw,w),sy+Math.min(dh,h)):null);
         }
     }
+    @Override protected void onLayout(boolean changed,int left,int top,int right,int bottom){
+        super.onLayout(changed,left,top,right,bottom);
+        // A new video size or zoom mode can relayout just the output, not the controls.
+        chrome.positionSpeedHint(output.getTop(),output.getBottom());
+    }
     @Override protected void onSizeChanged(int w,int h,int ow,int oh){
         super.onSizeChanged(w,h,ow,oh);if(output!=null)post(this::fit);
         if(chrome!=null)chrome.refresh();if(controls!=null)post(controls::update);

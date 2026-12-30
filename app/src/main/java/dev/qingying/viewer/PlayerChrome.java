@@ -463,14 +463,13 @@ final class PlayerChrome extends FrameLayout {
         FrameLayout.LayoutParams lockParams=(FrameLayout.LayoutParams)lock.getLayoutParams();
         if(lockParams.leftMargin!=dp(16)+left){lockParams.leftMargin=dp(16)+left;lock.setLayoutParams(lockParams);}
     }
+    void positionSpeedHint(int videoTop,int videoBottom){
+        int top=SpeedHintPosition.top(getHeight(),videoTop,videoBottom,fast.getHeight(),p.full?safeT:0);
+        fast.offsetTopAndBottom(top-fast.getTop());
+    }
     @Override protected void onLayout(boolean changed,int left,int top,int right,int bottom){
         super.onLayout(changed,left,top,right,bottom);
         int height=getHeight();
-        // Center the hint at 10% of the player in every orientation and window size.
-        int hintTop=Math.round(height*.10f-fast.getHeight()*.5f);
-        int safeTop=p.full&&safeT>0?safeT+fast.getHeight()/6:0;
-        fast.offsetTopAndBottom(Math.max(safeTop,hintTop)-fast.getTop());
-
         if(skipButton.getVisibility()==VISIBLE){
             // Keep the actual panel clear through its fade, including chapters and bottom insets.
             int occupied=lower.getVisibility()==GONE?(p.full?safeB:0):height-lower.getTop();
