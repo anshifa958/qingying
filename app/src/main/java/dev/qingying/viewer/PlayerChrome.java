@@ -30,6 +30,7 @@ final class PlayerChrome extends FrameLayout {
     boolean showing=true,scrubbing;
     private int layoutWidth,safeL,safeT,safeR,safeB;
     private boolean twoRows;
+    private static final int IGNORE_DRAG=-1, SEEK=1, BRIGHTNESS=2, VOLUME=3;
     private int drag;
     private long at,preview;
     private final PlayerLevels levels;
@@ -164,11 +165,17 @@ final class PlayerChrome extends FrameLayout {
                 float dx=e.getX()-first.getX(),dy=first.getY()-e.getY();
                 if(drag==0){
                     if(Math.max(Math.abs(dx),Math.abs(dy))<dp(11))return false;
-                    if(Math.abs(dx)>Math.abs(dy)&&(p.live||durationMs()<=0))return false;
-                    drag=Math.abs(dx)>Math.abs(dy)?1:first.getX()<getWidth()*.5f?2:3;
-                    if(drag!=1){clearNote();levels.begin(drag==2);}
+                    if(Math.abs(dx)>Math.abs(dy)){
+                        if(p.live||durationMs()<=0)return false;
+                        drag=SEEK;
+                    }else{
+                        drag=verticalDrag(first.getX(),first.getY());
+                        if(drag!=IGNORE_DRAG){clearNote();levels.begin(drag==BRIGHTNESS);}
+                    }
                 }
-                if(drag==1){
+                // Keep an ignored vertical swipe ignored even if it drifts sideways.
+                if(drag==IGNORE_DRAG)return true;
+                if(drag==SEEK){
                     preview=Timeline.swipe(at,durationMs(),dx/Math.max(1,getWidth()));
                     seekHint();
                 }else if(!levels.slide(dy/Math.max(1,getHeight()))){
@@ -179,6 +186,16 @@ final class PlayerChrome extends FrameLayout {
         });
         detector.setIsLongpressEnabled(false);
         refresh();
+    }
+    private int verticalDrag(float x,float y){
+        int width=getWidth(),height=getHeight();
+        if(!p.full||width<=height)return x<width*.5f?BRIGHTNESS:VOLUME;
+        // Reserve both system edges even when immersive mode hides the bars.
+        int edge=dp(32);
+        if(y<=Math.max(edge,safeT)||height-y<=Math.max(edge,safeB))return IGNORE_DRAG;
+        if(x<width/3f)return BRIGHTNESS;
+        if(x>=2*width/3f)return VOLUME;
+        return IGNORE_DRAG;
     }
     private TextView action(String text,Runnable run){
         TextView v=label(a,text,13.5f,WHITE);pad(v,11,0,11,0);click(v,run);return v;
@@ -232,7 +249,7 @@ final class PlayerChrome extends FrameLayout {
         if(commit)p.seek(preview);
         tick(p.position());show(showing);p.showForMoment();
     }
-    boolean seeking(){return scrubbing||drag==1;}
+    boolean seeking(){return scrubbing||drag==SEEK;}
     void resetTouch(){
         removeCallbacks(hold);levels.setVisibility(INVISIBLE);fastForward(false);
         if(seeking()){
@@ -255,7 +272,7 @@ final class PlayerChrome extends FrameLayout {
         if(action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL){
             if(p.held)p.longSpeed(false);
             levels.setVisibility(INVISIBLE);
-            if(drag==1)finishSeek(action==MotionEvent.ACTION_UP);
+            if(drag==SEEK)finishSeek(action==MotionEvent.ACTION_UP);
             drag=0;
         }
         return true;
@@ -327,7 +344,7 @@ final class PlayerChrome extends FrameLayout {
     }
     void tick(int seconds){
         timeline();
-        if(scrubbing||drag==1)return;
+        if(scrubbing||drag==SEEK)return;
         long ms=Math.max(0,p.engine.getCurrentPosition());
         if(p.owner.chapterPanel!=null)p.owner.chapterPanel.update(ms);
         int fraction=timelineMs<=0?0:(int)Math.min(10000,ms*10000/timelineMs);
