@@ -191,8 +191,8 @@ final class PlayerChrome extends FrameLayout {
         int width=getWidth(),height=getHeight();
         if(!p.full||width<=height)return x<width*.5f?BRIGHTNESS:VOLUME;
         // Reserve both system edges even when immersive mode hides the bars.
-        int edge=dp(32);
-        if(y<=Math.max(edge,safeT)||height-y<=Math.max(edge,safeB))return IGNORE_DRAG;
+        float edge=height/6f;
+        if(y<=edge||height-y<=edge)return IGNORE_DRAG;
         if(x<width/3f)return BRIGHTNESS;
         if(x>=2*width/3f)return VOLUME;
         return IGNORE_DRAG;
