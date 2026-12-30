@@ -26,27 +26,28 @@ final class Personal {
             ()->a.account.prompt(true,()->a.push(new ScanPage(a)))),lin(dp(42),M));
         tools.addView(button(a,dark?"sun":"moon",sub,22,dark?"切换浅色":"切换深色",()->AppearancePage.toggle(a)),lin(dp(42),M));
         out.addView(tools,lin(M,dp(42)));
-        FrameLayout user=new FrameLayout(a);
+        LinearLayout user=row(a);user.setPadding(ux(37),ux(39),ux(16),ux(40));
         if(me.logged){
-            ImageView face=Photos.make(a,me.avatar);cut(face,36);user.addView(face,xy(ux(111),ux(111),ux(37),ux(39)));
+            ImageView face=Photos.make(a,me.avatar);cut(face,36);user.addView(face,lin(ux(111),ux(111)));
         }else{
             FrameLayout face=new FrameLayout(a);face.setBackground(round(faint,40));
             face.addView(icon(a,"mine",muted,36),box(M,M));
-            user.addView(face,xy(ux(111),ux(111),ux(37),ux(39)));
+            user.addView(face,lin(ux(111),ux(111)));
         }
         LinearLayout details=col(a);details.setGravity(CENTER_VERTICAL);
-        details.addView(text(a,me.logged?me.name:me.paused()?"登录恢复已暂停":me.reconnecting?"恢复登录中":me.checking?"正在连接":"点击登录",18,ink),lin(M,ux(52)));
-        if(me.logged)details.addView(text(a,(me.profile==null?"":"LV"+me.profile.level+"    ")+(me.profile!=null&&me.profile.vip?"大会员":"正式会员"),12,muted),lin(M,ux(31)));
-        FrameLayout.LayoutParams pr=xy(M,ux(111),ux(185),ux(39));pr.rightMargin=ux(72);user.addView(details,pr);
-        user.addView(icon(a,"next",muted,15),pos(ux(42),ux(111),TOP|RIGHT,ux(16),ux(39)));
+        details.addView(text(a,me.logged?me.name:me.paused()?"登录恢复已暂停":me.reconnecting?"恢复登录中":me.checking?"正在连接":"点击登录",18,ink),lin(M,Math.max(ux(52),textRoom(a,18))));
+        if(me.logged)details.addView(text(a,(me.profile==null?"":"LV"+me.profile.level+"    ")+(me.profile!=null&&me.profile.vip?"大会员":"正式会员"),12,muted),lin(M,Math.max(ux(31),textRoom(a,12))));
+        LinearLayout.LayoutParams pr=weight(0,W);pr.leftMargin=ux(37);pr.rightMargin=ux(14);user.addView(details,pr);
+        user.addView(icon(a,"next",muted,15),lin(ux(42),ux(111)));
         click(user,()->{if(me.logged)a.push(new CreatorPage(a,Long.parseLong(me.mid),me.name));else a.account.prompt(true);});
-        out.addView(user,lin(M,ux(190)));
+        out.addView(user,lin(M,W));
         LinearLayout stats=row(a);
+        int numberHeight=Math.max(ux(37),textRoom(a,16)),labelHeight=Math.max(ux(34),textRoom(a,12.25f));
         for(int i=0;i<3;i++){
             final int j=i;
             LinearLayout stat=col(a);stat.setGravity(CENTER);stat.setPadding(0,0,0,ux(16));
-            stat.addView(values[i]=label(a,"",16,ink),lin(M,ux(37)));
-            stat.addView(label(a,new String[]{"动态","关注","粉丝"}[i],12.25f,muted),lin(M,ux(34)));
+            stat.addView(values[i]=label(a,"",16,ink),lin(M,numberHeight));
+            stat.addView(label(a,new String[]{"动态","关注","粉丝"}[i],12.25f,muted),lin(M,labelHeight));
             click(stat,()->{
                 if(!me.logged)a.account.prompt(true);
                 else if(j==0)a.push(new CreatorPage(a,Long.parseLong(me.mid),me.name,1));
@@ -54,7 +55,7 @@ final class Personal {
             });
             if(i>0){View div=space(a);div.setBackgroundColor(edge);stats.addView(div,lin(1,ux(38)));}
             stats.addView(stat,weight(0,M));
-        }counts(me,values);out.addView(stats,lin(M,ux(98)));
+        }counts(me,values);out.addView(stats,lin(M,numberHeight+labelHeight+ux(27)));
         LinearLayout vip=row(a);vip.setBackground(round(pinkTint,8));pad(vip,12,0,10,0);
         TextView badge=strong(label(a,"大",17,WHITE));badge.setBackground(round(accentFill,20));vip.addView(badge,lin(dp(31),dp(31)));
         LinearLayout copy=col(a);copy.setGravity(CENTER_VERTICAL);pad(copy,6,0,0,0);

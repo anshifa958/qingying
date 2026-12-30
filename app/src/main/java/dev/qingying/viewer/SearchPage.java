@@ -323,25 +323,33 @@ final class SearchPage extends Page{
         if(panel!=null){dismissPanel();return;}
         keyboard(input,false);panel=new FrameLayout(a);panel.setBackgroundColor(0x88000000);
         panel.setOnClickListener(v->dismissPanel());content.addView(panel,box(M,M));
-        ScrollView sc=scroll(a);sc.setBackgroundColor(paper);sc.setClickable(true);
+        ScrollView sc=new ScrollView(a){
+            @Override protected void onMeasure(int w,int h){
+                int limit=MeasureSpec.getSize(h)*4/5;
+                super.onMeasure(w,MeasureSpec.makeMeasureSpec(limit,MeasureSpec.AT_MOST));
+            }
+        };
+        sc.setVerticalScrollBarEnabled(false);sc.setBackgroundColor(paper);sc.setClickable(true);
         LinearLayout list=col(a);pad(list,12,5,12,12);sc.addView(list);
         String[] headings={"排序方式","发布时间","内容时长","内容分区"};
-        for(int i=0;i<4;i++){
-            list.addView(text(a,headings[i],13,ink),lin(M,ux(68)));
-            for(int j=0;j<CHOICES[i].length;j+=4){
-                LinearLayout line=row(a);
-                for(int k=0;k<4;k++){
-                    int x=i,y=j+k;
-                    if(k>0)line.addView(space(a),lin(ux(12),1));
-                    if(y>=CHOICES[x].length){line.addView(space(a),weight(0,1));continue;}
-                    TextView b=label(a,CHOICES[x][y],12.25f,selected[x]==y?PINK:sub);b.setBackground(round(pale,5));
-                    click(b,()->{
-                        selected[x]=y;first[0]=null;dismissPanel();category(0);
-                    });line.addView(b,weight(0,ux(50)));
-                }list.addView(line,lin(M,ux(68)));
+        int gap=ux(12),minimum=dp(64);
+        android.graphics.Paint paint=label(a,"",12.25f,sub).getPaint();
+        for(String[] group:CHOICES)for(String option:group)
+            minimum=Math.max(minimum,(int)Math.ceil(paint.measureText(option))+dp(6));
+        int cell=minimum+gap;
+        for(int i=0;i<CHOICES.length;i++){
+            list.addView(text(a,headings[i],13,ink),lin(M,Math.max(ux(68),textRoom(a,13)+dp(6))));
+            TileGrid choices=new TileGrid(a,gap,ux(18),w->Math.min(4,(w+gap)/cell));
+            for(int j=0;j<CHOICES[i].length;j++){
+                int x=i,y=j;
+                TextView b=label(a,CHOICES[x][y],12.25f,selected[x]==y?PINK:sub);b.setBackground(round(pale,5));
+                b.setMinHeight(Math.max(ux(50),textRoom(a,12.25f)+dp(6)));
+                click(b,()->{selected[x]=y;first[0]=null;dismissPanel();category(0);});
+                choices.addView(b);
             }
+            list.addView(choices,marg(M,W,0,0,0,ux(18)));
         }
-        panel.addView(sc,box(M,Math.min(ux(847),content.getHeight()*4/5)));
+        panel.addView(sc,box(M,W));
         sc.setAlpha(.4f);sc.setTranslationY(-ux(32));sc.animate().translationY(0).alpha(1).setDuration(195).start();filter.tint(PINK);
     }
     void dismissPanel(){if(panel!=null){content.removeView(panel);panel=null;}filter.tint(Arrays.equals(selected,new int[4])?sub:PINK);}

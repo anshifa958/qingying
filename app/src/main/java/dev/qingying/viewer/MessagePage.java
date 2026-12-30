@@ -29,13 +29,20 @@ final class MessagePage extends Page {
         FrameLayout banner=new FrameLayout(a);
         banner.addView(new LetterArt(a),box(M,M));
         headline=strong(label(a,"登录后有新天地",21,ink));headline.setShadowLayer(dp(2),0,0,paper);
-        banner.addView(headline,pos(M,ux(67),CENTER_HORIZONTAL|TOP,0,ux(9)));
+        LinearLayout prompt=col(a);prompt.setGravity(CENTER_HORIZONTAL);prompt.setPadding(0,ux(9),0,ux(22));
+        banner.addView(prompt,box(M,W));
+        headline.setMinHeight(ux(67));multi(headline,2);prompt.addView(headline,lin(M,W));
         action=label(a,"登录",12,WHITE);action.setBackground(round(accentFill,18));
-        banner.addView(action,pos(ux(194),ux(60),CENTER_HORIZONTAL|TOP,0,ux(116)));
+        action.setMinWidth(ux(194));action.setMinHeight(ux(60));pad(action,12,3,12,3);
+        prompt.addView(action,marg(W,W,0,ux(40),0,0));
         click(banner,this::enter);
-        center.addView(banner,marg(M,ux(198),ux(30),ux(92),ux(30),ux(13)));
+        center.addView(banner,marg(M,W,ux(30),0,ux(30),ux(13)));
+        scroll.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
+            int inset=Math.min(ux(92),Math.max(0,(b-t-banner.getMeasuredHeight()-ux(106))/4));
+            if(center.getPaddingTop()!=inset)center.setPadding(0,inset,0,0);
+        });
         description=multi(label(a,"",15,muted),3);description.setLineSpacing(dp(2),1);
-        click(description,this::enter);center.addView(description,lin(M,ux(93)));
+        click(description,this::enter);description.setMinHeight(ux(93));center.addView(description,lin(M,W));
         accountChanged();
     }
     private void enter(){

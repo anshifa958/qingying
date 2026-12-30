@@ -58,6 +58,28 @@ final class PicturesPage extends Page {
             g.setBackground(round(0x57000000,24));
             addView(g,pos(dp(42),dp(42),(g==previous?LEFT:RIGHT)|CENTER_VERTICAL,dp(10),0));
         }
+        // Keep the photo edge to edge. Only the interactive overlay avoids the cutout.
+        setOnApplyWindowInsetsListener((view,insets)->{
+            int left,right,above;
+            if(android.os.Build.VERSION.SDK_INT>=30){
+                android.graphics.Insets safe=insets.getInsets(WindowInsets.Type.systemBars()
+                        |WindowInsets.Type.displayCutout()|WindowInsets.Type.mandatorySystemGestures());
+                left=safe.left;right=safe.right;above=safe.top;
+            }else{
+                left=insets.getSystemWindowInsetLeft();right=insets.getSystemWindowInsetRight();
+                above=insets.getSystemWindowInsetTop();
+                if(android.os.Build.VERSION.SDK_INT>=28&&insets.getDisplayCutout()!=null){
+                    DisplayCutout cutout=insets.getDisplayCutout();
+                    left=Math.max(left,cutout.getSafeInsetLeft());right=Math.max(right,cutout.getSafeInsetRight());
+                    above=Math.max(above,cutout.getSafeInsetTop());
+                }
+            }
+            top.setPadding(left,above,right,0);
+            top.setLayoutParams(pos(M,dp(75)+above,TOP,0,0));
+            previous.setLayoutParams(pos(dp(42),dp(42),LEFT|CENTER_VERTICAL,dp(10)+left,0));
+            next.setLayoutParams(pos(dp(42),dp(42),RIGHT|CENTER_VERTICAL,dp(10)+right,0));
+            return insets;
+        });
         detector=new GestureDetector(a,new GestureDetector.SimpleOnGestureListener(){
             @Override public boolean onDown(MotionEvent e){return true;}
             @Override public boolean onSingleTapConfirmed(MotionEvent e){if(!movingPinch&&!settling&&current())performClick();return true;}

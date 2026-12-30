@@ -165,7 +165,7 @@ final class Panels {
         ListView list=new ListView(a);
         list.setVerticalScrollBarEnabled(false);list.setOverScrollMode(View.OVER_SCROLL_NEVER);
         list.setDivider(new ColorDrawable(side?0x15ffffff:edge));list.setDividerHeight(1);
-        int rowHeight=dp(episodes&&side?56:side?47:50);
+        int rowHeight=Math.max(dp(episodes&&side?56:side?47:50),episodes?2*textRoom(a,14)+dp(6):textRoom(a,15)+dp(8));
         class OptionsAdapter extends BaseAdapter {
             int selected=selection.getAsInt();
             public int getCount(){return items.size();}
@@ -193,7 +193,7 @@ final class Panels {
             adapter.selected=selection.getAsInt();adapter.notifyDataSetChanged();
             if(!side){
                 ViewGroup.LayoutParams params=list.getLayoutParams();
-                params.height=Math.min(a.getResources().getDisplayMetrics().heightPixels/2,(rowHeight+1)*items.size());
+                params.height=Math.min(usableHeight(a)/2,(rowHeight+1)*items.size());
                 list.setLayoutParams(params);
             }
         };
@@ -205,10 +205,10 @@ final class Panels {
         if(side){
             body.addView(list,weight(M,0));side(a,d,body,episodes);
         }else{
-            int usable=Math.min(a.getResources().getDisplayMetrics().heightPixels/2,(rowHeight+1)*items.size());
+            int usable=Math.min(usableHeight(a)/2,(rowHeight+1)*items.size());
             body.addView(list,lin(M,usable));
             TextView cancel=label(a,nested?"返回":"取消",15,sub);click(cancel,d::dismiss);body.addView(cancel,lin(M,dp(54)));
-            show(d,body,Math.min(a.getResources().getDisplayMetrics().widthPixels,dp(540)),W);
+            show(d,body,Math.min(usableWidth(a),dp(540)),W);
         }
         int selected=adapter.selected;
         if(selected>=0)list.post(()->{

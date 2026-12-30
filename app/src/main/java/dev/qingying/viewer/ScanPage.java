@@ -17,7 +17,8 @@ final class ScanPage extends Page implements TextureView.SurfaceTextureListener 
     private final Session owner=Session.active;
     private final TextureView preview;
     private final View finder,shade,curtain;
-    private final LinearLayout overlay,controls,feedback;
+    private final LinearLayout overlay,controls,feedback,actions;
+    private final TextView reminder;
     private final TextView message,torch,permission;
     private ScanReader camera;
     private Uri selected;
@@ -51,15 +52,18 @@ final class ScanPage extends Page implements TextureView.SurfaceTextureListener 
         finder=new View(a){
             final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
             @Override protected void onDraw(Canvas c){
-                int w=getWidth(),h=getHeight(),s=Math.min(Math.min((int)(w*.71f),(int)(h*.45f)),dp(300));
-                int x=(w-s)/2,y=(int)(h*.43f)-s/2;
+                int w=getWidth(),h=getHeight(),start=dp(56),end=controls.getTop()-dp(4);
+                int s=WindowLayout.finderSize(w,h,end-start,dp(300));
+                if(s<dp(12))return;
+                int x=(w-s)/2,y=Math.max(start,Math.min(end-s,(int)(h*.43f)-s/2));
+                int corner=Math.min(dp(22),s/3);
                 p.setStyle(Paint.Style.FILL);p.setColor(0x80000000);
                 c.drawRect(0,0,w,y,p);c.drawRect(0,y+s,w,h,p);
                 c.drawRect(0,y,x,y+s,p);c.drawRect(x+s,y,w,y+s,p);
                 p.setStrokeCap(Paint.Cap.ROUND);p.setStrokeWidth(dp(3));p.setColor(PINK);
                 for(int i:new int[]{1,-1})for(int j:new int[]{1,-1}){
                     int l=i>0?x:x+s,t=j>0?y:y+s;
-                    c.drawLine(l,t,l+dp(22)*i,t,p);c.drawLine(l,t,l,t+dp(22)*j,p);
+                    c.drawLine(l,t,l+corner*i,t,p);c.drawLine(l,t,l,t+corner*j,p);
                 }
             }
         };
@@ -71,8 +75,8 @@ final class ScanPage extends Page implements TextureView.SurfaceTextureListener 
         controls=col(a);controls.setGravity(CENTER_HORIZONTAL);pad(controls,20,4,20,20);
         message=multi(label(a,HINT,14,WHITE),3);
         message.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
-        controls.addView(message,lin(M,dp(60)));
-        LinearLayout actions=row(a);actions.setGravity(CENTER);
+        controls.addView(message,lin(M,Math.max(dp(60),2*textRoom(a,14))));
+        actions=row(a);actions.setGravity(CENTER);
         permission=action("启用相机",this::askCamera);
         torch=action("打开手电筒",()->{if(camera!=null){lit=!lit;camera.torch(lit);torchText();}});
         torch.setVisibility(GONE);
@@ -80,7 +84,7 @@ final class ScanPage extends Page implements TextureView.SurfaceTextureListener 
         actions.addView(torch,marg(W,dp(44),dp(6),0,dp(6),0));
         actions.addView(action("从相册选择",this::album),marg(W,dp(44),dp(6),0,dp(6),0));
         controls.addView(actions,lin(M,dp(62)));
-        controls.addView(label(a,"仅授权你正在使用的设备",12,0xffc1c3cb),lin(M,dp(34)));
+        reminder=label(a,"仅授权你正在使用的设备",12,0xffc1c3cb);controls.addView(reminder,lin(M,dp(34)));
         addView(controls,pos(M,W,BOTTOM|CENTER_HORIZONTAL,0,dp(12)));
         feedback=col(a);feedback.setGravity(CENTER_HORIZONTAL);pad(feedback,18,22,18,16);
         feedback.setBackground(round(0xff25262c,18));
@@ -90,8 +94,20 @@ final class ScanPage extends Page implements TextureView.SurfaceTextureListener 
         addView(overlay,box(M,M));
         shade.setVisibility(GONE);overlay.setVisibility(GONE);
     }
+    @Override protected void onMeasure(int w,int h){
+        int width=MeasureSpec.getSize(w),height=MeasureSpec.getSize(h);
+        feedback.getLayoutParams().width=Math.max(1,Math.min(dp(272),width-dp(24)));
+        boolean shortWindow=height<dp(420);
+        int inset=width<dp(340)?dp(4):dp(20);
+        controls.setPadding(inset,dp(4),inset,shortWindow?0:dp(20));
+        message.getLayoutParams().height=shortWindow?Math.max(dp(34),textRoom(a,14)+dp(4)):Math.max(dp(60),2*textRoom(a,14));
+        actions.getLayoutParams().height=shortWindow?dp(46):dp(62);
+        reminder.getLayoutParams().height=shortWindow?Math.max(dp(22),textRoom(a,12)):dp(34);
+        super.onMeasure(w,h);
+    }
     private TextView action(String name,Runnable callback){
         TextView t=label(a,name,14,WHITE);pad(t,15,0,15,0);t.setBackground(round(0x403f414c,22));cut(t,22);
+        t.setAutoSizeTextTypeUniformWithConfiguration(10,14,1,android.util.TypedValue.COMPLEX_UNIT_SP);
         click(t,callback);return t;
     }
     private void torchText(){torch.setText(lit?"关闭手电筒":"打开手电筒");}

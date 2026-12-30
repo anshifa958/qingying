@@ -66,6 +66,22 @@ final class Ui {
         return new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{headerTone,paper});
     }
     static int dp(float n){return Math.round(n*scale);}
+    static int usableWidth(MainActivity a){
+        View stack=a.stack;
+        int width=stack==null?0:stack.getWidth()-stack.getPaddingLeft()-stack.getPaddingRight();
+        if(width>0)return width;
+        int configured=a.getResources().getConfiguration().screenWidthDp;
+        return configured>0?dp(configured):a.getResources().getDisplayMetrics().widthPixels;
+    }
+    static int usableHeight(MainActivity a){
+        View stack=a.stack;
+        int height=stack==null?0:stack.getHeight()-stack.getPaddingTop()-stack.getPaddingBottom();
+        return height>0?height:a.getResources().getDisplayMetrics().heightPixels;
+    }
+    static int textRoom(Context context,float sp){
+        return Math.round(1.32f*TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP,
+                sp*(compact?.94f:1),context.getResources().getDisplayMetrics()));
+    }
     static int ux(float pxAt300){return Math.round(pxAt300*unit/1.875f);}
     static void pad(View v,float l,float t,float r,float b){v.setPadding(dp(l),dp(t),dp(r),dp(b));}
     static LinearLayout row(Context c){LinearLayout l=new LinearLayout(c);l.setOrientation(LinearLayout.HORIZONTAL);l.setGravity(CENTER_VERTICAL);return l;}
@@ -210,6 +226,39 @@ final class Ui {
                 x+=w+space;rowHeight=Math.max(rowHeight,h);
             }
             return y+rowHeight;
+        }
+    }
+    /** Reflow existing views when the parent changes size, without recreating click targets. */
+    static final class TileGrid extends ViewGroup {
+        private final java.util.function.IntUnaryOperator columns;
+        private final int across,down;
+        private int count,cell;
+        TileGrid(Context c,int across,int down,java.util.function.IntUnaryOperator columns){
+            super(c);this.across=across;this.down=down;this.columns=columns;
+        }
+        @Override protected void onMeasure(int w,int h){
+            int width=MeasureSpec.getSize(w);
+            count=Math.max(1,columns.applyAsInt(width));
+            cell=Math.max(1,(width-across*(count-1))/count);
+            int spec=MeasureSpec.makeMeasureSpec(cell,MeasureSpec.EXACTLY);
+            for(int i=0;i<getChildCount();i++)getChildAt(i).measure(spec,MeasureSpec.UNSPECIFIED);
+            setMeasuredDimension(width,resolveSize(arrange(false),h));
+        }
+        @Override protected void onLayout(boolean changed,int l,int t,int r,int b){arrange(true);}
+        private int arrange(boolean place){
+            int y=0;
+            for(int i=0;i<getChildCount();i+=count){
+                int rowHeight=0;
+                if(i>0)y+=down;
+                for(int j=0;j<count&&i+j<getChildCount();j++){
+                    View child=getChildAt(i+j);
+                    int x=j*(cell+across),height=child.getMeasuredHeight();
+                    if(place)child.layout(x,y,x+cell,y+height);
+                    rowHeight=Math.max(rowHeight,height);
+                }
+                y+=rowHeight;
+            }
+            return y;
         }
     }
     static class AutoHeight extends FrameLayout{

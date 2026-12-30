@@ -13,11 +13,10 @@ import static dev.qingying.viewer.Ui.*;
 final class ShowViews {
     private ShowViews(){}
     static int width(MainActivity a){
-        int w=a.stack==null?0:a.stack.getWidth();
-        return w>0?w:a.getResources().getDisplayMetrics().widthPixels;
+        return usableWidth(a);
     }
     static int columns(MainActivity a){
-        return Math.max(3,Math.min(7,(width(a)+dp(46))/dp(132)));
+        return WindowLayout.columns(width(a)+dp(46),dp(346),dp(132),3,7);
     }
     static FrameLayout title(MainActivity a,String name){
         FrameLayout h=bar(a,name,a::pop);
@@ -113,7 +112,7 @@ final class ShowViews {
             LinearLayout byline=row(a);
             byline.addView(text(a,c.subtitle,hot?12.5f:12,muted),weight(0,W));
             if(hot)byline.addView(button(a,"more",muted,14,"更多操作",()->options(a,c)),lin(dp(23),M));
-            root.addView(byline,lin(M,hot?dp(23):dp(18)));
+            root.addView(byline,lin(M,Math.max(hot?dp(23):dp(18),textRoom(a,12.5f))));
         }
         click(root,()->c.open(a));
         root.setOnLongClickListener(v->{options(a,c);return true;});return root;
@@ -170,7 +169,7 @@ final class ShowViews {
     }
     /** Keep complete rows and their image bindings stable across page requests. */
     static void append(MainActivity a,LinearLayout root,List<Catalog.Item> items,boolean index,int oldSize){
-        int count=index?columns(a):Math.max(2,Math.min(5,width(a)/dp(176)));
+        int count=index?columns(a):WindowLayout.columns(width(a),dp(300),dp(176),2,5);
         int start=oldSize-oldSize%count;
         if(start<oldSize&&root.getChildCount()>0)root.removeViewAt(root.getChildCount()-1);
         for(int i=start;i<items.size();i+=count){

@@ -63,23 +63,34 @@ final class VideoPage extends Page{
         clip=playbackCopy(input);plain=clip.kind.equals("live")||clip.kind.equals("local");
         if(!"local".equals(clip.kind))Bili.warmWeb();
         LinearLayout column=col(a);addView(column,box(M,M));
-        player=new NativePlayer(this);column.addView(player,lin(M,Math.round(a.getResources().getDisplayMetrics().widthPixels*9/16f)));
+        player=new NativePlayer(this);column.addView(player,lin(M,videoHeight(usableWidth(a),usableHeight(a))));
         belowPlayer=new FrameLayout(a);column.addView(belowPlayer,weight(M,0));
         LinearLayout layout=col(a);belowPlayer.addView(layout,box(M,M));
         strip=row(a);strip.setBackgroundColor(paper);
         FrameLayout zone=new FrameLayout(a);
+        LinearLayout tabs=new LinearLayout(a){
+            @Override protected void onMeasure(int w,int h){
+                int preferred=Math.max(ux(339),textRoom(a,12.8f)*8+ux(23));
+                int width=Math.min(preferred,MeasureSpec.getSize(w));
+                super.onMeasure(MeasureSpec.makeMeasureSpec(width,MeasureSpec.EXACTLY),h);
+            }
+        };
+        tabs.setPadding(ux(23),0,0,0);
+        tabs.setWeightSum(316);zone.addView(tabs,box(W,M));
         boolean live="live".equals(clip.kind);
         introTab=label(a,live?"聊天":"简介",12.8f,PINK);
-        click(introTab,()->tab(0));zone.addView(introTab,xy(ux(142),M,ux(23),0));
+        click(introTab,()->tab(0));tabs.addView(introTab,new LinearLayout.LayoutParams(0,M,142));
         commentTab=plain?null:label(a,"评论",12.8f,sub);
         if(commentTab!=null){
-            click(commentTab,()->tab(1));zone.addView(commentTab,xy(ux(174),M,ux(165),0));
+            click(commentTab,()->tab(1));tabs.addView(commentTab,new LinearLayout.LayoutParams(0,M,174));
         }
         line=space(a);line.setBackground(round(PINK,1));
-        zone.addView(line,pos(ux(48),ux(4),BOTTOM|LEFT,ux(70),0));strip.addView(zone,weight(0,M));
+        zone.addView(line,pos(ux(48),ux(4),BOTTOM|LEFT,0,0));strip.addView(zone,weight(0,M));
+        tabs.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->positionTabLine(activeTab));
         danmakuInput=new DanmakuInput(a);
-        strip.addView(danmakuInput,marg(ux(251),dp(30),0,0,dp(12),0));
-        layout.addView(strip,lin(M,clip.offlineVideo()?dp(44):dp(38)));
+        int inputHeight=Math.max(dp(30),textRoom(a,13)+dp(4));
+        strip.addView(danmakuInput,marg(W,inputHeight,0,0,dp(12),0));
+        layout.addView(strip,lin(M,Math.max(clip.offlineVideo()?dp(44):dp(38),inputHeight+dp(8))));
         stripDivider=space(a);stripDivider.setBackgroundColor(edge);layout.addView(stripDivider,lin(M,1));
         content=new SwipeDeck(a,0);layout.addView(content,weight(M,0));
         info=col(a);related=col(a);
@@ -107,7 +118,7 @@ final class VideoPage extends Page{
         strip.setVisibility(INVISIBLE);stripDivider.setVisibility(INVISIBLE);content.setVisibility(INVISIBLE);
         content.cb=new SwipeDeck.Listener(){
             public void moving(float pos){
-                line.setPivotX(0);line.setTranslationX(ux(140)*pos);line.setScaleX(1f+.75f*pos);
+                positionTabLine(pos);
             }
             public void settled(int pos){
                 activeTab=pos;introTab.setTextColor(pos==0?PINK:sub);commentTab.setTextColor(pos==1?PINK:sub);
@@ -115,6 +126,13 @@ final class VideoPage extends Page{
             }
         };
         details();
+    }
+    private void positionTabLine(float progress){
+        float start=introTab.getLeft()+introTab.getWidth()*.5f;
+        float end=commentTab==null?start:commentTab.getLeft()+commentTab.getWidth()*.5f;
+        float scale=1f+.75f*progress;
+        line.setPivotX(0);line.setScaleX(scale);
+        line.setTranslationX(start+(end-start)*progress-line.getLayoutParams().width*scale*.5f);
     }
     void updateDanmaku(){danmakuInput.update(player.comments);}
     void composing(boolean editing){
@@ -127,12 +145,14 @@ final class VideoPage extends Page{
         private final TextView hint;
         private final Glyph toggle;
         private final android.graphics.drawable.Drawable border=outline(CLEAR,15,edge,.6f);
-        private final int travel=ux(251)-ux(76);
+        private boolean expanded;
         DanmakuInput(Context context){
             super(context);setBackgroundColor(pale);
             hint=label(context,"点我发弹幕",13,muted);pad(hint,0,0,4,0);
             click(hint,()->{if(livePanel!=null)livePanel.compose();else Interactions.danmaku(VideoPage.this);});
-            addView(hint,box(travel,M));
+            hint.setAutoSizeTextTypeUniformWithConfiguration(9,13,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+            FrameLayout.LayoutParams field=box(M,M);field.rightMargin=ux(76);
+            addView(hint,field);
             toggle=button(context,"dmOn",sub,22,"切换弹幕",player::toggleDanmaku);
             toggle.setOnLongClickListener(v->{player.barrage.settings(player);return true;});
             addView(toggle,pos(ux(76),M,RIGHT,0,0));
@@ -144,6 +164,17 @@ final class VideoPage extends Page{
             setClipToOutline(true);
             update(player.comments);
         }
+        @Override protected void onMeasure(int w,int h){
+            int available=MeasureSpec.getSize(w);
+            int width=Math.min(available,Math.min(ux(251),Math.max(ux(76)+dp(40),Math.round(available*.40f))));
+            super.onMeasure(MeasureSpec.makeMeasureSpec(width,MeasureSpec.EXACTLY),h);
+        }
+        @Override protected void onLayout(boolean changed,int l,int t,int r,int b){
+            super.onLayout(changed,l,t,r,b);
+            if(!changed)return;
+            hint.animate().cancel();hint.setTranslationX(expanded?0:hint.getWidth());
+            hint.setVisibility(expanded?VISIBLE:INVISIBLE);invalidateOutline();
+        }
         @Override protected void dispatchDraw(Canvas c){
             super.dispatchDraw(c);
             border.setBounds(Math.round(hint.getTranslationX()),0,getWidth(),getHeight());
@@ -151,13 +182,13 @@ final class VideoPage extends Page{
         }
         void update(boolean on){
             // Live chat stays available even when its on-screen overlay is hidden.
-            boolean expanded=on||"live".equals(clip.kind);
+            expanded=on||"live".equals(clip.kind);
             toggle.style(on?"dmOn":"dmOff",sub);toggle.setSelected(on);
             toggle.setContentDescription(on?"关闭弹幕":"开启弹幕");
             toggle.setBackgroundColor(expanded?surface:pale);
             hint.setClickable(expanded);
             hint.animate().cancel();
-            int target=expanded?0:travel;
+            int target=expanded?0:hint.getWidth();
             if(!isShown()||!isLaidOut()){
                 hint.setTranslationX(target);hint.setVisibility(expanded?VISIBLE:INVISIBLE);
                 invalidateOutline();invalidate();return;
@@ -363,7 +394,7 @@ final class VideoPage extends Page{
         stripDivider.setVisibility(full||clip.offlineVideo()?GONE:VISIBLE);
         player.setLayoutParams(lin(M,full?M:videoHeight(getWidth(),getHeight())));
     }
-    int videoHeight(int w,int h){return Math.max(dp(154),Math.round(Math.min(w*9/16f,h*.56f)));}
+    int videoHeight(int w,int h){return WindowLayout.videoHeight(w,h,dp(154));}
     @Override protected void onSizeChanged(int w,int h,int priorW,int priorH){
         super.onSizeChanged(w,h,priorW,priorH);
         if(w>0&&!player.full&&!player.inPip&&(w!=priorW||h!=priorH))player.setLayoutParams(lin(M,videoHeight(w,h)));

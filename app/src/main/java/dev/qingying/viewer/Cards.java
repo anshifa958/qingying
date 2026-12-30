@@ -21,10 +21,20 @@ final class Cards {
         row.addView(Ui.icon(a,icon,WHITE,15),lin(ux(29),M));
         TextView t=text(a,value>0?number(value):"-",10.5f,WHITE);t.setShadowLayer(2,0,1,0x55000000);pad(t,2,0,4,0);row.addView(t,lin(W,M));return t;
     }
-    static int foot(boolean live){return ux(live?94:161);}
+    // The lazy feed and the actual card must reserve identical space for text.
+    static int titleHeight(Context c,boolean live){
+        return Math.max(ux(live?38:84),textRoom(c,14)*(live?1:2));
+    }
+    static int bylineHeight(Context c){return Math.max(ux(38),textRoom(c,12.25f));}
+    static int foot(Context c,boolean live){
+        return titleHeight(c,live)+bylineHeight(c)+ux(live?18:39);
+    }
+    static int rowHeight(Context c,int minimum){
+        return Math.max(minimum,2*textRoom(c,14)+2*bylineHeight(c)+dp(2));
+    }
     static View tile(MainActivity a,Clip v,Runnable hide){
         boolean live="live".equals(v.kind);
-        AutoHeight card=new AutoHeight(a,live?16/9f:4/3f,foot(live));
+        AutoHeight card=new AutoHeight(a,live?16/9f:4/3f,foot(a,live));
         card.setBackgroundColor(surface);cut(card,4);
         LinearLayout parts=col(a);card.addView(parts,box(M,M));
         FrameLayout img=new FrameLayout(a);parts.addView(img,weight(M,0));
@@ -44,42 +54,43 @@ final class Cards {
             TextView duration=text(a,v.duration==0?"":t,10,WHITE);duration.setShadowLayer(2,0,1,0x66000000);
             stats.addView(duration,lin(W,M));
         }
-        FrameLayout.LayoutParams sp=pos(M,ux(30),BOTTOM,0,ux(8));sp.leftMargin=sp.rightMargin=ux(15);img.addView(stats,sp);
-        FrameLayout foot=new FrameLayout(a);parts.addView(foot,lin(M,foot(live)));
-        if(live){
-            CreatorAvatar avatar=LiveHost.portrait(a,v,false);
-            foot.addView(avatar,xy(ux(56),ux(56),ux(15),ux(18)));
-            TextView t=text(a,v.title,14,ink);
-            FrameLayout.LayoutParams p=xy(M,ux(38),ux(84),ux(10));p.rightMargin=ux(10);foot.addView(t,p);
-            TextView who=text(a,v.author,12,muted);p=xy(M,ux(36),ux(84),ux(47));p.rightMargin=ux(40);foot.addView(who,p);
-            foot.addView(button(a,"more",muted,15,"更多",()->{
-                String[] actions=v.mid>0?new String[]{"主播主页","复制直播间链接"}:new String[]{"复制直播间链接"};
-                Panels.options(a,v.author,actions,-1,i->{
-                    if(v.mid>0&&i==0)a.push(new CreatorPage(a,v.mid,v.author));else a.copy(v.uri);
-                });
-            }),pos(ux(40),ux(51),BOTTOM|RIGHT,0,ux(4)));
-        }else{
-            TextView t=multi(text(a,v.title,14,ink),2);t.setLineSpacing(0,1);t.setGravity(TOP|START);
-            FrameLayout.LayoutParams f=xy(M,ux(84),ux(15),ux(16));f.rightMargin=ux(15);foot.addView(t,f);
-            LinearLayout author=new CardByline(a,v);
-            f=xy(M,ux(38),ux(15),ux(108));f.rightMargin=ux(45);foot.addView(author,f);
-            foot.addView(button(a,"more",muted,16,"更多",()->Panels.more(a,v,hide)),pos(ux(47),ux(56),BOTTOM|RIGHT,0,ux(4)));
-        }
+        FrameLayout.LayoutParams sp=pos(M,Math.max(ux(30),textRoom(a,10.5f)),BOTTOM,0,ux(8));sp.leftMargin=sp.rightMargin=ux(15);img.addView(stats,sp);
+        LinearLayout foot=row(a);foot.setGravity(TOP);parts.addView(foot,lin(M,foot(a,live)));
+        int inset=ux(15);
+        if(live)foot.addView(LiveHost.portrait(a,v,false),marg(ux(56),ux(56),inset,ux(18),0,0));
+        LinearLayout details=col(a);
+        LinearLayout.LayoutParams detailParams=weight(0,M);
+        detailParams.leftMargin=live?ux(13):inset;
+        detailParams.rightMargin=live?ux(10):inset;
+        foot.addView(details,detailParams);
+        TextView title=text(a,v.title,14,ink);
+        if(!live){multi(title,2);title.setLineSpacing(0,1);title.setGravity(TOP|START);}
+        details.addView(title,marg(M,titleHeight(a,live),0,ux(live?10:16),0,0));
+        LinearLayout meta=row(a);
+        details.addView(meta,weight(M,0));
+        View author=live?text(a,v.author,12,muted):new CardByline(a,v);
+        meta.addView(author,weight(0,M));
+        Glyph more=button(a,"more",muted,live?15:16,"更多",()->{
+            if(!live){Panels.more(a,v,hide);return;}
+            String[] actions=v.mid>0?new String[]{"主播主页","复制直播间链接"}:new String[]{"复制直播间链接"};
+            Panels.options(a,v.author,actions,-1,i->{
+                if(v.mid>0&&i==0)a.push(new CreatorPage(a,v.mid,v.author));else a.copy(v.uri);
+            });
+        });
+        meta.addView(more,lin(ux(live?40:47),M));
         click(card,()->a.open(v));
         if(!live)card.setOnLongClickListener(x->{Panels.more(a,v,hide);return true;});
         return card;
     }
-    static int columns(MainActivity a){
-        int w=a.getResources().getConfiguration().screenWidthDp;
-        return Math.min(5,Math.max(2,w/190));
+    static int columns(MainActivity a){return columnsForWidth(usableWidth(a));}
+    static int columnsForWidth(int width){
+        return WindowLayout.columns(width,dp(300),dp(190),2,5);
     }
     static void grid(MainActivity a,LinearLayout root,List<Clip> items,boolean live,Runnable hide){
         int edgeGap=ux(live?16:9);
-        int cols=columns(a);
-        for(int i=0;i<items.size();i+=cols){
-            View v=tileRow(a,items.subList(i,Math.min(i+cols,items.size())),cols,live,hide);
-            root.addView(v,marg(M,W,edgeGap,edgeGap,edgeGap,0));
-        }
+        TileGrid grid=new TileGrid(a,ux(live?15:10),edgeGap,w->columnsForWidth(w+2*edgeGap));
+        for(Clip clip:items)grid.addView(tile(a,clip,hide));
+        root.addView(grid,marg(M,W,edgeGap,edgeGap,edgeGap,0));
     }
     static View tileRow(MainActivity a,List<Clip> items,int cols,boolean live,Runnable hide){
         LinearLayout row=Ui.row(a);row.setGravity(TOP);
@@ -101,28 +112,38 @@ final class Cards {
         boolean small=mode==RELATED||saved,hist=mode==HISTORY,search=mode==SEARCH,chart=mode==RANK;
         int coverW=small?240:hist?255:search?323:chart?281:313;
         int coverH=small?135:hist?143:search?182:chart?(v.kind.equals("season")?183:175):176;
-        int in=search||hist||later?23:19,step=coverH+2*in;
-        int width=Math.min(ux(coverW),Math.round(a.getResources().getDisplayMetrics().widthPixels*.45f)),height=ux(coverH);
+        int in=search||hist||later?23:19;
+        int height=rowHeight(a,ux(coverH));
         LinearLayout root=col(a);root.setBackgroundColor(paper);
-        LinearLayout row=row(a);row.setGravity(TOP);
+        LinearLayout row=row(a);row.setGravity(CENTER_VERTICAL);
         root.addView(row,marg(M,height,ux(23),ux(in),ux(23),ux(in)-1+(mode==FAVORITE?ux(9):0)));
-        if(choice!=null)row.addView(choice,marg(ux(42),ux(42),0,(height-ux(42))/2,ux(15),0));
-        FrameLayout thumb=new FrameLayout(a);thumb.setBackgroundColor(faint);cut(thumb,4);
+        if(choice!=null)row.addView(choice,marg(ux(42),ux(42),0,0,ux(15),0));
+        FrameLayout thumb=new FrameLayout(a){
+            @Override protected void onMeasure(int w,int h){
+                int width=Math.min(ux(coverW),Math.round(MeasureSpec.getSize(w)*.48f));
+                int artHeight=Math.round((float)width*coverH/coverW);
+                super.onMeasure(MeasureSpec.makeMeasureSpec(width,MeasureSpec.EXACTLY),
+                        MeasureSpec.makeMeasureSpec(artHeight,MeasureSpec.EXACTLY));
+            }
+        };
+        thumb.setBackgroundColor(faint);cut(thumb,4);
         thumb.addView(Photos.make(a,v.cover),box(M,M));
         if(v.duration>0){
             String end=time(v.duration);
             if((hist||later)&&WatchRecords.watched(v))end="已看完";
             else if(hist||later&&v.position>0)end=time(v.position)+" / "+end;else if(search&&v.parts>1)end="共"+v.parts+"集 "+end;
             TextView t=label(a,end,10,WHITE);pad(t,3,0,3,0);t.setBackground(round(0x87000000,3));
-            thumb.addView(t,pos(W,ux(30),BOTTOM|RIGHT,ux(7),ux(7)));
+            thumb.addView(t,pos(W,Math.max(ux(30),textRoom(a,10)),BOTTOM|RIGHT,ux(7),ux(7)));
         }
         if(hist&&v.duration==0&&!v.badge.isEmpty()){
             TextView flag=label(a,v.badge,11,WHITE);pad(flag,4,0,4,0);flag.setBackground(round(0x99000000,3));
             thumb.addView(flag,pos(W,ux(33),BOTTOM|RIGHT,ux(7),ux(7)));
         }
         if((hist||later)&&v.duration>0){
-            View track=space(a);track.setBackgroundColor(PINK);
-            thumb.addView(track,pos(Math.min(width,Math.round(width*(float)v.position/v.duration)),ux(4),BOTTOM|LEFT,0,0));
+            View track=space(a);
+            ClipDrawable progress=new ClipDrawable(new ColorDrawable(PINK),LEFT,ClipDrawable.HORIZONTAL);
+            track.setBackground(progress);progress.setLevel(Math.max(0,Math.min(10000,Math.round(10000f*v.position/v.duration))));
+            thumb.addView(track,pos(M,ux(4),BOTTOM|LEFT,0,0));
         }
         if(chart){
             TextView n=label(a,""+rank,12,WHITE);n.setTypeface(Typeface.DEFAULT,Typeface.BOLD_ITALIC);
@@ -130,24 +151,24 @@ final class Cards {
             thumb.addView(n,box(ux(57),ux(37)));
             if(!v.badge.isEmpty()){TextView b=label(a,v.badge,10,WHITE);pad(b,4,0,4,0);b.setBackground(round(accentFill,3));thumb.addView(b,pos(W,ux(30),TOP|RIGHT,dp(3),dp(3)));}
         }
-        row.addView(thumb,lin(width,height));
+        row.addView(thumb,lin(W,W));
         row.addView(space(a),lin(ux(saved?19:search||hist||small?15:19),1));
         FrameLayout info=new FrameLayout(a);row.addView(info,weight(0,M));
         LinearLayout stack=col(a);info.addView(stack,box(M,M));
         TextView title=multi(text(a,mark(v.title,term,false),13.87f,search&&!dark?0xff333333:ink),2);
         title.setGravity(TOP|START);title.setLineSpacing(0,1);
         if(hist&&v.parts>1&&!v.episode.isEmpty())title.setText(mark(v.title+" · "+v.episode,term,false));
-        stack.addView(title,lin(M,hist?ux(72):saved?ux(67):W));
+        stack.addView(title,lin(M,W));
         stack.addView(space(a),weight(M,0));
         String when=mode==RECOMMEND&&a.lib.feedSource()!=FeedSource.WEB?"":listTime(v,mode);
         boolean byline=mode==RECOMMEND||mode==POPULAR&&v.orientation==2;
-        if(byline)stack.addView(new CardByline(a,v),lin(M,dp(20)));
+        if(byline)stack.addView(new CardByline(a,v),lin(M,Math.max(dp(20),bylineHeight(a))));
         else {LinearLayout who=row(a);
         if("live".equals(v.kind))who.addView(LiveHost.portrait(a,v,false),lin(ux(36),ux(36)));
         else who.addView(icon(a,"upmark",muted,15),lin(ux(29),M));
         String author=search||when.isEmpty()?v.author:(when+"  "+v.author).trim();
-        TextView name=text(a,author,12.25f,muted);pad(name,3,0,0,0);who.addView(name,weight(0,M));stack.addView(who,lin(M,ux(36)));}
-        LinearLayout stats=row(a);pad(stats,0,0,hist?(choice==null?28:0):14,0);
+        TextView name=text(a,author,12.25f,muted);pad(name,3,0,0,0);who.addView(name,weight(0,M));stack.addView(who,lin(M,bylineHeight(a)));}
+        LinearLayout stats=row(a);pad(stats,0,0,hist?(choice==null?28:0):remove!=null?27:21,0);
         if(hist){
             String stamp=v.recorded>0?date(v.recorded)+" "+new java.text.SimpleDateFormat("HH:mm",Locale.CHINA).format(new Date(v.recorded*1000)):date(v.published);
             stats.addView(icon(a,"history",muted,14),lin(ux(30),M));
@@ -162,7 +183,7 @@ final class Cards {
                 if(byline&&!when.isEmpty())stats.addView(text(a,when,11.5f,muted),lin(W,M));
             }
         }
-        stack.addView(stats,lin(M,ux(36)));
+        stack.addView(stats,lin(M,bylineHeight(a)));
         if(choice!=null){divider(root,42);return root;}
         Runnable menu=()->{
             if(hist)Panels.historyMore(a,v,remove);else Panels.more(a,v,hide,remove);

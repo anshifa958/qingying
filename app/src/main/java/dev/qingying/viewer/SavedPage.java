@@ -150,31 +150,39 @@ final class SavedPage extends Page {
     }
     boolean capable(){return star()||later();}
     private void header(String title){
-        FrameLayout bar=new FrameLayout(a);bar.setBackgroundColor(paper);
-        bar.addView(button(a,"back",sub,22,"返回",a::pop),pos(ux(90),M,TOP|LEFT,0,0));
+        LinearLayout bar=row(a);bar.setBackgroundColor(paper);
+        bar.addView(button(a,"back",sub,22,"返回",a::pop),lin(later()?ux(102):ux(90),M));
         if(later()){
-            bar.addView(label(a,title,16,ink),pos(ux(270),M,CENTER,0,0));
+            bar.addView(label(a,title,16,ink),weight(0,M));
             TextView manage=label(a,"管理",15,sub);click(manage,this::manage);
-            bar.addView(manage,pos(ux(90),M,RIGHT|TOP,ux(12),0));
+            bar.addView(manage,marg(ux(90),M,0,0,ux(12),0));
         }else{
-            bar.addView(text(a,title,16,ink),xy(ux(153),M,ux(112),0));
+            TextView heading=text(a,title,16,ink);
+            heading.setPadding(ux(22),0,0,0);
+            if(history())heading.setAutoSizeTextTypeUniformWithConfiguration(11,16,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+            bar.addView(heading,history()?new LinearLayout.LayoutParams(0,M,2):weight(0,M));
             if(history()){
-                bar.addView(sync,xy(ux(220),M,ux(269),0));
-                bar.addView(button(a,"search",sub,20,"搜索历史记录",()->showSearch(true)),pos(ux(90),M,RIGHT|CENTER_VERTICAL,ux(90),0));
+                bar.addView(sync,new LinearLayout.LayoutParams(0,M,3));
+                bar.addView(button(a,"search",sub,20,"搜索历史记录",()->showSearch(true)),lin(ux(90),M));
             }
-            if(star())bar.addView(button(a,"plus",sub,23,"新建收藏夹",this::createFolder),pos(ux(105),M,RIGHT|TOP,0,0));
-            else bar.addView(button(a,"more",sub,20,"历史记录设置",this::manage),pos(ux(90),M,RIGHT|TOP,0,0));
+            if(star())bar.addView(button(a,"plus",sub,23,"新建收藏夹",this::createFolder),lin(ux(105),M));
+            else bar.addView(button(a,"more",sub,20,"历史记录设置",this::manage),lin(ux(90),M));
         }
-        toolbar=bar;body.addView(bar,lin(M,ux(later()?87:105)));
+        toolbar=bar;body.addView(bar,lin(M,Math.max(ux(later()?87:105),history()?2*textRoom(a,12)+dp(4):textRoom(a,16))));
     }
     private TextView tab(String text,int i){
         TextView b=label(a,text,14,sub);labels.add(b);click(b,()->switchGroup(i));return b;
     }
     private void historyTabs(){
         LinearLayout r=row(a);r.setPadding(ux(23),0,ux(6),0);
-        for(int i=0;i<TYPES.length;i++)r.addView(tab(TYPES[i],i),marg(ux(78),ux(53),0,0,ux(16),0));
-        fill(r);r.addView(button(a,"filter",sub,19,"观看状态筛选",this::byProgress),lin(ux(73),M));
-        historyGroups=r;main.addView(r,lin(M,ux(84)));
+        HorizontalScrollView sc=rail(a);LinearLayout types=row(a);sc.addView(types,box(W,M));
+        for(int i=0;i<TYPES.length;i++){
+            TextView type=tab(TYPES[i],i);type.setMinWidth(ux(78));pad(type,5,0,5,0);
+            types.addView(type,marg(W,Math.max(ux(53),textRoom(a,14)+dp(4)),0,0,ux(16),0));
+        }
+        r.addView(sc,weight(0,M));
+        r.addView(button(a,"filter",sub,19,"观看状态筛选",this::byProgress),lin(ux(73),M));
+        historyGroups=r;main.addView(r,lin(M,Math.max(ux(84),textRoom(a,14)+dp(10))));
     }
     private void laterTabs(){
         LinearLayout r=row(a);r.setPadding(ux(17),0,ux(13),0);

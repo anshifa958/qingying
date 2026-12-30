@@ -32,7 +32,7 @@ final class CardByline extends LinearLayout implements ViewTreeObserver.OnPreDra
         else{
             TextView badge=label(getContext(),tag,11,WHITE);
             pad(badge,4,0,4,0);badge.setBackground(round(0xfffa9e60,2));
-            badge.setMaxWidth(dp(125));addView(badge,lin(W,ux(32)));
+            badge.setMaxWidth(dp(125));addView(badge,lin(W,Math.max(ux(32),textRoom(getContext(),11))));
         }
         if(BadgePolicy.showAuthor(tag)){
             TextView author=text(getContext(),clip.author,12.25f,muted);

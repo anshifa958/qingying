@@ -23,13 +23,13 @@ final class MainPage extends Page {
         LinearLayout body=col(a);addView(body,box(M,M));
         area=new FrameLayout(a);body.addView(area,weight(M,0));
         home=new HomePanel(this);area.addView(home,box(M,M));
-        FrameLayout bar=new FrameLayout(a);bar.setBackgroundColor(paper);body.addView(bar,lin(M,dp(48)));
+        FrameLayout bar=new FrameLayout(a);bar.setBackgroundColor(paper);body.addView(bar,lin(M,Math.max(dp(48),ux(57)+textRoom(a,10))));
         bottom=row(a);bar.addView(bottom,box(M,M));View hair=space(a);hair.setBackgroundColor(edge);bar.addView(hair,box(M,1));
         for(int i=0;i<3;i++){
             int tab=i;LinearLayout bt=col(a);bt.setGravity(CENTER_HORIZONTAL);bt.setContentDescription(names[i]);
             icons[i]=icon(a,symbols[i],sub,20.5f);
             bt.addView(icons[i],marg(ux(39),ux(39),0,ux(8),0,ux(5)));
-            labels[i]=label(a,names[i],10,sub);bt.addView(labels[i],lin(M,ux(29)));
+            labels[i]=label(a,names[i],10,sub);bt.addView(labels[i],lin(M,Math.max(ux(29),textRoom(a,10))));
             click(bt,()->choose(tab,true));bottom.addView(bt,weight(0,M));
         }
         index=-1;choose(initial,false);
@@ -114,7 +114,9 @@ final class MainPage extends Page {
 
 final class HomePanel extends FrameLayout{
     final MainPage owner;final MainActivity a;
-    final FrameLayout bar,top,user;
+    final FrameLayout bar,user;
+    final LinearLayout top;
+    private final int headerHeight,tabHeight;
     final TabStrip tabs;final SwipeDeck deck;
     static final int LIVE=0,RECOMMEND=1,ANIMATION=2,CINEMA=3,HOT=4;
     static final String[] NAMES={"直播","推荐","动画","影视","热门"};
@@ -178,9 +180,9 @@ final class HomePanel extends FrameLayout{
     }
     @Override protected void onSizeChanged(int w,int h,int oldW,int oldH){
         super.onSizeChanged(w,h,oldW,oldH);
-        int n=Cards.columns(a);
-        if(columns!=0&&columns!=n)for(Lane p:pages)if(p!=null&&!p.records.isEmpty())p.draw();
-        columns=n;
+        int n=Cards.columnsForWidth(w);
+        int oldColumns=columns;columns=n;
+        if(oldColumns!=n)for(Lane p:pages)if(p!=null&&!p.records.isEmpty())p.draw();
         if(w!=oldW)for(Lane p:pages)if(p!=null&&p.shows!=null)p.shows.resized(w);
     }
     HomePanel(MainPage parent){this(parent,Bili::feed);}
@@ -189,18 +191,22 @@ final class HomePanel extends FrameLayout{
         super(parent.a);owner=parent;a=parent.a;single=a.lib.yes("single");
         this.fetchFeed=fetchFeed;this.fetchChannel=channel;source=a.lib.feedSource();ownerId=a.lib.user;
         setBackgroundColor(back);
+        int searchHeight=Math.max(ux(63),textRoom(a,14)+dp(6));
+        headerHeight=Math.max(ux(105),searchHeight+ux(42));
+        tabHeight=Math.max(ux(67),textRoom(a,16)+dp(5));
         deck=new SwipeDeck(a,1);
         for(int i=0;i<pages.length;i++){pages[i]=new Lane(i);deck.addView(pages[i].scroll,box(M,M));}
-        addView(deck,xy(M,M,0,ux(67)));
-        top=new FrameLayout(a);top.setBackground(headerWash());
-        user=new FrameLayout(a);top.addView(user,xy(ux(88),ux(75),ux(19),ux(15)));updateUser();
+        addView(deck,xy(M,M,0,tabHeight));
+        top=row(a);top.setBackground(headerWash());
+        user=new FrameLayout(a);top.addView(user,marg(ux(88),ux(75),ux(19),0,ux(26),0));updateUser();
         LinearLayout box=row(a);box.setBackground(outline(palette==0?pale:paper,20,edge,.7f));pad(box,9,0,8,0);
         box.addView(icon(a,"search",sub,16),lin(ux(34),M));
         TextView hint=text(a,"搜索视频、番剧或 UP 主",14,sub);pad(hint,5,0,0,0);
         box.addView(hint,weight(0,M));click(box,()->a.search(""));box.setContentDescription("搜索栏");
-        FrameLayout.LayoutParams bounds=xy(M,ux(63),ux(133),ux(21));bounds.rightMargin=ux(110);top.addView(box,bounds);
-        top.addView(button(a,"mail",headerText,21,"消息",()->MessagePage.open(a)),pos(ux(87),M,RIGHT|TOP,0,0));
-        addView(top,box(M,ux(105)));
+        LinearLayout.LayoutParams search=weight(0,searchHeight);search.rightMargin=ux(23);
+        top.addView(box,search);
+        top.addView(button(a,"mail",headerText,21,"消息",()->MessagePage.open(a)),lin(ux(87),M));
+        addView(top,box(M,headerHeight));
         bar=new FrameLayout(a);bar.setBackgroundColor(paper);
         tabs=new TabStrip(a,NAMES,RECOMMEND,true,0,i->{
             if(i==deck.active){reload();return;}deck.go(i);
@@ -214,7 +220,7 @@ final class HomePanel extends FrameLayout{
         FrameLayout.LayoutParams tp=box(M,M);tp.rightMargin=ux(78);bar.addView(tabs,tp);
         bar.addView(button(a,"menu",sub,19,"分区",()->a.push(new RankPage(a,true))),pos(ux(78),M,TOP|RIGHT,0,0));
         View hair=space(a);hair.setBackgroundColor(edge);bar.addView(hair,pos(M,1,BOTTOM,0,0));
-        addView(bar,xy(M,ux(67),0,ux(105)));
+        addView(bar,xy(M,tabHeight,0,headerHeight));
         deck.cb=new SwipeDeck.Listener(){
             public void moving(float pos){tabs.moving(pos);}
             public void settled(int i){
@@ -265,15 +271,16 @@ final class HomePanel extends FrameLayout{
         if(single!=a.lib.yes("single")){single=!single;pages[1].draw();}
         if(a.lib.yes("resetFeed",false)){a.lib.option("resetFeed",false);pages[1].draw();}
     }
+    int columnCount(){return columns>0?columns:Cards.columns(a);}
     void offset(int value){
-        offset=Math.max(0,Math.min(ux(105),value));
+        offset=Math.max(0,Math.min(headerHeight,value));
         top.setTranslationY(-offset);bar.setTranslationY(-offset);
     }
     void showSearch(){offset(0);}
     void reload(){reload(false);}
     private void reload(boolean fromMarker){
         Lane p=pages[deck.active];
-        int y=fromMarker?ux(105):0;
+        int y=fromMarker?headerHeight:0;
         p.scroll.scrollTo(0,y);offset(y);
         if(!p.loading||p.spinner==null)p.load(true);
     }
@@ -329,7 +336,7 @@ final class HomePanel extends FrameLayout{
             if(index==RECOMMEND)rows.onVisible=aid->{
                 if(source==FeedSource.WEB&&owner.current()&&deck.active==RECOMMEND)feedSession.visible(aid);
             };
-            content.addView(space(a),lin(M,ux(105)));scroll.setup(content,1,()->{if(index==deck.active)reload();});
+            content.addView(space(a),lin(M,headerHeight));scroll.setup(content,1,()->{if(index==deck.active)reload();});
             scroll.indicator=this::pull;
             liveHeader=i==LIVE?new LiveHeader(owner):null;
             if(i==HOT){
@@ -396,7 +403,7 @@ final class HomePanel extends FrameLayout{
             // Web top-ups are swaps. The phone endpoint fills a short batch with a continuation.
             FeedSource.Request request=index==RECOMMEND?feedSession.prepare(
                 refresh&&(requested==FeedSource.WEB||pg==0),anchor,requested==FeedSource.APP?network():"",
-                single?1:Cards.columns(a),SystemClock.elapsedRealtime()):null;
+                single?1:columnCount(),SystemClock.elapsedRealtime()):null;
             task=owner.request(()->index==LIVE?Bili.live(pg):index==RECOMMEND?fetchFeed.load(requested,request):Bili.popular(pg),list->{
                 if(stale(stamp,requested,account))return;
                 if(request!=null)feedSession.accept(request);
@@ -436,7 +443,7 @@ final class HomePanel extends FrameLayout{
             if(spinner!=null)return;
             spinner=busy(a);spinner.setBackground(round(surface,22));spinner.setElevation(dp(3));
             spinner.setContentDescription("正在刷新");
-            HomePanel.this.addView(spinner,pos(dp(40),dp(40),TOP|CENTER_HORIZONTAL,0,ux(172)-offset));
+            HomePanel.this.addView(spinner,pos(dp(40),dp(40),TOP|CENTER_HORIZONTAL,0,headerHeight+tabHeight-offset));
         }
         void pull(float fraction){
             if(index!=deck.active||loading)return;
@@ -465,8 +472,8 @@ final class HomePanel extends FrameLayout{
         void skeleton(){
             items.removeAllViews();for(int i=0;i<3;i++){
                 LinearLayout line=row(a);
-                for(int j=0;j<2;j++){
-                    View v=space(a);v.setBackground(round(faint,5));if(j==1)line.addView(space(a),lin(dp(5),1));line.addView(v,weight(0,dp(205)));
+                for(int j=0;j<columnCount();j++){
+                    View v=space(a);v.setBackground(round(faint,5));if(j>0)line.addView(space(a),lin(dp(5),1));line.addView(v,weight(0,Math.round(usableWidth(a)*.75f/columnCount())+Cards.foot(a,false)));
                 }
                 items.addView(line,marg(M,W,dp(5),dp(5),dp(5),0));
             }
@@ -498,7 +505,7 @@ final class HomePanel extends FrameLayout{
                 TextView msg=label(a,info+" · 点击重试",12.5f,sub);click(msg,()->load(true));items.addView(msg,0,lin(M,dp(44)));
             }
             if(rows.getParent()!=items)items.addView(rows,lin(M,W));
-            rows.bind(showing,index,single,marker);
+            rows.bind(showing,index,single,marker,columnCount(),headerHeight);
             TextView t=label(a,!info.isEmpty()&&!failedRefresh?info+" · 点按重试":finished?"没有更多了 · 点按刷新":"加载更多",13,muted);click(t,()->{if(finished)reload();else load(false);});tail.addView(t,lin(M,dp(53)));
             int stamp=generation;
             if(lastScroll>0)scroll.post(()->{if(stamp==generation&&scroll.getScrollY()==0)scroll.scrollTo(0,lastScroll);});

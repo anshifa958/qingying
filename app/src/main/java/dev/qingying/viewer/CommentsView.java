@@ -202,16 +202,16 @@ final class CommentsView extends LinearLayout{
         JSONObject vip=member.optJSONObject("vip"),level=member.optJSONObject("level_info");
         boolean premium=vip!=null&&vip.optInt("vipStatus")>0;
         LinearLayout names=row(a);TextView user=text(a,name,12.3f,uploader||premium?PINK:ink);
-        user.setMaxWidth(dp(183));names.addView(user,lin(W,M));
+        names.addView(user,weight(W,M));
         if(level!=null)badge(names,"LV"+level.optInt("current_level"),level.optInt("current_level")>=5?0xffff8159:0xff69bcdb);
         if(uploader)badge(names,"UP",PINK);
         if(SentPosts.mine(item,viewer))badge(names,"我",PINK);
-        inside.addView(names,lin(M,inThread?dp(20):ux(32)));
+        inside.addView(names,lin(W,Math.max(inThread?dp(20):ux(32),textRoom(a,12.3f))));
         if(uid>0){
             Runnable profile=()->{if(detail!=null)detail.dismiss();a.push(new CreatorPage(a,uid,name,CreatorPage.HOME));};
             click(face,profile);click(user,profile);
         }
-        inside.addView(new TimeLabel(a,item),lin(M,inThread?dp(16):ux(34)));
+        inside.addView(new TimeLabel(a,item),lin(M,Math.max(inThread?dp(16):ux(34),textRoom(a,11))));
         SpannableStringBuilder styled=new SpannableStringBuilder();
         if(pinned){styled.append("置顶  ");styled.setSpan(new ForegroundColorSpan(PINK),0,2,Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);}
         int offset=styled.length();styled.append(msg);
@@ -372,7 +372,7 @@ final class CommentsView extends LinearLayout{
     }
     void badge(LinearLayout row,String name,int color){
         TextView v=strong(label(a,name,8,WHITE));v.setBackground(round(color,2));pad(v,3,0,3,0);
-        row.addView(v,marg(W,ux(20),ux(10),0,0,0));
+        row.addView(v,marg(W,Math.max(ux(20),textRoom(a,8)),ux(10),0,0,0));
     }
     private void thread(JSONObject item){
         if(activeThread!=null||!owner.current())return;

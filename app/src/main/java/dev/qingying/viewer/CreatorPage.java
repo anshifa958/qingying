@@ -146,16 +146,19 @@ final class CreatorPage extends Page {
         meta.addView(followButton,marg(M,dp(30),dp(5),dp(4),dp(5),0));
         head.addView(area,lin(M,W));
         LinearLayout names=row(a);pad(names,13,5,12,0);
-        TextView name=strong(text(a,Clip.or(creator.author,"UP 主"),17,PINK));name.setMaxWidth(dp(208));names.addView(name,lin(W,M));
+        LinearLayout identity=row(a);
+        TextView name=strong(text(a,Clip.or(creator.author,"UP 主"),17,PINK));identity.addView(name,weight(W,M));
         JSONObject level=user==null?null:user.optJSONObject("level_info");
         if(level!=null){
             TextView tag=strong(label(a,"LV"+level.optInt("current_level"),9,WHITE));
-            tag.setBackground(round(0xfffa8754,3));names.addView(tag,marg(dp(26),dp(13),dp(7),0,0,0));
+            tag.setBackground(round(0xfffa8754,3));tag.setMinWidth(dp(26));pad(tag,3,0,3,0);identity.addView(tag,marg(W,Math.max(dp(13),textRoom(a,9)),dp(7),0,0,0));
         }
         String official=verificationText(user);
         TextView detail=label(a,expanded?"收起":"详情",12,BLUE);
-        if(official.isEmpty()){fill(names);names.addView(detail,lin(dp(42),M));}
-        head.addView(names,lin(M,dp(39)));
+        FrameLayout available=new FrameLayout(a);available.addView(identity,box(W,M));
+        names.addView(available,weight(0,M));
+        if(official.isEmpty()){detail.setMinWidth(dp(42));names.addView(detail,lin(W,M));}
+        head.addView(names,lin(M,Math.max(dp(39),textRoom(a,17)+dp(8))));
         TextView verify=multi(text(a,official,12.5f,sub),expanded?Integer.MAX_VALUE:1);
         if(!official.isEmpty()){
             LinearLayout line=row(a);line.setGravity(TOP);pad(line,12,0,7,0);

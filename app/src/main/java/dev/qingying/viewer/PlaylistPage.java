@@ -46,11 +46,13 @@ final class PlaylistPage extends Page {
         }
         draw();
     }
-    private void draw(){
-        scroll.scrollTo(0,0);grid.removeAllViews();gap(grid,6);
+    private void draw(){draw(true);}
+    private void draw(boolean reset){
+        if(reset)scroll.scrollTo(0,0);
+        grid.removeAllViews();gap(grid,6);
         List<Catalog.Group> list=selected==0?collections:charts;
         if(list.isEmpty()){grid.addView(state(a,"暂时没有可用片单","刷新",this::reload),lin(M,dp(225)));return;}
-        int count=Math.max(2,Math.min(4,ShowViews.width(a)/dp(174)));
+        int count=WindowLayout.columns(ShowViews.width(a),dp(300),dp(174),2,4);
         Set<Long> seen=new HashSet<>();for(Clip c:lib.list(Library.HISTORY))if(c.seasonId>0)seen.add(c.seasonId);
         for(int i=0;i<list.size();i+=count){
             LinearLayout line=row(a);line.setGravity(TOP);pad(line,12,0,12,0);
@@ -84,7 +86,7 @@ final class PlaylistPage extends Page {
     }
     @Override protected void onSizeChanged(int w,int h,int ow,int oh){
         super.onSizeChanged(w,h,ow,oh);
-        if(w!=ow&&ow>0&&(!collections.isEmpty()||!charts.isEmpty()))post(()->{if(!ended)draw();});
+        if(w!=ow&&ow>0&&(!collections.isEmpty()||!charts.isEmpty()))post(()->{if(!ended)draw(false);});
     }
 }
 
