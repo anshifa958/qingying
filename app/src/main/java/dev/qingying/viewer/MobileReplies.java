@@ -107,15 +107,21 @@ final class MobileReplies {
     }
     private static JSONObject member(Proto in)throws IOException,JSONException{
         JSONObject result=new JSONObject();
+        // Member.official_verify_type is a proto3 int64. Personal verification (0)
+        // can be omitted on the wire. Unverified members explicitly send -1.
+        long verification=0;
         while(in.next()){
             switch(in.field){
                 case 1:result.put("mid",Long.toString(in.number));break;
                 case 2:result.put("uname",in.text());break;
                 case 4:result.put("avatar",in.text());break;
                 case 5:result.put("level_info",new JSONObject().put("current_level",in.number));break;
+                case 6:verification=in.wire==0?in.number:CreatorAvatar.UNKNOWN;break;
                 case 8:result.put("vip",new JSONObject().put("vipStatus",in.number));break;
             }
         }
+        if(verification>=-1&&verification<=1&&ReplyTarget.uid(result)>0&&!result.optString("uname").isEmpty())
+            result.put("official_verify",new JSONObject().put("type",(int)verification));
         return result;
     }
     private static JSONObject content(Proto in)throws IOException,JSONException{

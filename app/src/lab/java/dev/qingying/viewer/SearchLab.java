@@ -354,11 +354,25 @@ final class SearchLab {
         byte[] creator=message(1,100,2,"示例",4,"//i.example.com/face",5,6,8,1);
         byte[] content=message(1,"@朋友 [表情]",7,message(1,"朋友",2,201),
             3,message(1,"[表情]",2,message(2,"https://i.example.com/img")),9,message(1,"//i.example.com/pic"));
-        byte[] child=message(2,81,5,100,6,78,7,78,12,content,13,creator,14,message(23,"12分钟前发布"));
+        byte[] org=message(1,101,2,"机构",4,"//i.example.com/org",6,1);
+        byte[] child=message(2,81,5,101,6,78,7,78,12,content,13,org,14,message(23,"12分钟前发布"));
         byte[] root=message(1,child,2,78,5,100,9,8,10,31,11,1,12,content,13,creator,14,message(1,1,23,"1小时前发布",25,"位置"));
         byte[] page=message(1,message(4,0),2,root,3,message(16,99),4,root,14,root,20,message(1,"cursor"));
         JSONObject data=MobileReplies.decode(page,false,"");
         JSONObject row=data.getJSONArray("replies").getJSONObject(0);
+        check(CreatorAvatar.verification(row.getJSONObject("member"))==0,"Personal badge with proto3 default");
+        check(CreatorAvatar.verification(row.getJSONArray("replies").getJSONObject(0).getJSONObject("member"))==1,
+            "Organization badge in reply preview");
+        byte[] plain=java.util.Arrays.copyOf(creator,creator.length+11);
+        plain[creator.length]=6<<3;
+        java.util.Arrays.fill(plain,creator.length+1,plain.length-1,(byte)0xff);
+        plain[plain.length-1]=1; // int64 -1
+        JSONArray other=MobileReplies.decode(message(2,message(13,plain),
+            2,message(13,message(1,102,2,"未知",6,3)),2,message(13,message(1,103))),false,"").getJSONArray("replies");
+        check(CreatorAvatar.verification(other.getJSONObject(0).getJSONObject("member"))==-1,
+            "Unverified VIP has no badge");
+        for(int i=1;i<other.length();i++)check(CreatorAvatar.verification(other.getJSONObject(i).getJSONObject("member"))
+            ==CreatorAvatar.UNKNOWN,"Unknown verification or incomplete member has no badge");
         check(ReplyTarget.reply(row).equals("78")&&row.getJSONObject("member").getString("uname").equals("示例"),"Mobile author and exact id");
         check(row.getLong("like")==8&&row.getInt("action")==1&&row.getJSONObject("reply_control").has("location"),"Interaction state");
         check(row.getJSONObject("reply_control").getString("time_desc").equals("1小时前发布")
@@ -370,6 +384,7 @@ final class SearchLab {
         check(MobileReplies.decode(page,false,"cursor").getJSONObject("page").getString("next_offset").isEmpty(),"Repeated cursor");
         JSONObject thread=MobileReplies.decode(message(1,message(4,1),3,root,8,message(1,"ignored")),true,"");
         JSONObject nested=thread.getJSONArray("replies").getJSONObject(0);
+        check(CreatorAvatar.verification(nested.getJSONObject("member"))==1,"Organization badge in thread");
         check(thread.getJSONObject("page").getString("next_offset").isEmpty()&&new ReplyTarget.Recipient(nested,row).root.equals("78")
             &&ReplyTarget.reply(nested).equals("81"),"DetailList end and recipient");
         JSONObject single=MobileReplies.decode(message(3,root,8,message(1,"extra")),true,"");

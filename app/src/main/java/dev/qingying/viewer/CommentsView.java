@@ -196,7 +196,7 @@ final class CommentsView extends LinearLayout{
         boolean uploader=uid>0&&uid==target().author;
         boolean inThread=detail!=null;
         LinearLayout wrapper=row(a);wrapper.setGravity(TOP);pad(wrapper,inThread?10:12,10,12,inThread?0:8);
-        ImageView face=Photos.make(a,Clip.norm(member.optString("avatar","")));cut(face,20);
+        CreatorAvatar face=new CreatorAvatar(a,Clip.norm(member.optString("avatar","")),CreatorAvatar.verification(member));
         int avatar=inThread?dp(36):ux(55);
         wrapper.addView(face,lin(avatar,avatar));LinearLayout inside=col(a);pad(inside,inThread?12:14,0,0,0);wrapper.addView(inside,weight(0,W));
         JSONObject vip=member.optJSONObject("vip"),level=member.optJSONObject("level_info");
