@@ -35,7 +35,7 @@ final class ScanReader implements AutoCloseable {
             if(in==null)throw new IOException();
             BitmapFactory.decodeStream(in,null,opts);
         }
-        if(opts.outWidth<16||opts.outHeight<16||opts.outWidth>24000||opts.outHeight>24000)throw new IOException();
+        if(opts.outWidth<16||opts.outHeight<16)throw new IOException();
         opts.inSampleSize=1;
         while(Math.max(opts.outHeight,opts.outWidth)/opts.inSampleSize>2200)opts.inSampleSize*=2;
         opts.inJustDecodeBounds=false;opts.inPreferredConfig=Bitmap.Config.ARGB_8888;

@@ -2,6 +2,8 @@ package dev.qingying.viewer;
 
 import android.content.Context;
 import android.graphics.*;
+import android.graphics.drawable.*;
+import android.os.Build;
 import android.util.LruCache;
 import android.widget.ImageView;
 import android.view.ViewTreeObserver;
@@ -20,7 +22,9 @@ final class Photos {
         protected int sizeOf(String k,Bitmap b){return b.getAllocationByteCount();}
     };
     private static final Map<String,List<Consumer<Bitmap>>> listeners=new HashMap<>();
-    private static int writes;
+    private static final Object[] locks=new Object[64];
+    static {for(int i=0;i<locks.length;i++)locks[i]=new Object();}
+    private static final java.util.concurrent.atomic.AtomicInteger writes=new java.util.concurrent.atomic.AtomicInteger();
     private static volatile int generation;
     /** Views in a long discussion can stay attached for many screens. Drop offscreen image
      * references separately from the byte-limited shared cache. Only the UI thread owns this set. */
@@ -102,19 +106,7 @@ final class Photos {
         Context app=context.getApplicationContext();int current=generation;
         queue.submit(()->{
             Bitmap made=null;
-            try{
-                File dir=dir(app);
-                if(!dir.isDirectory())dir.mkdirs();
-                File dest=new File(dir,digest(key)+".bin");
-                if(dest.isFile())made=decode(dest,null);
-                if(made==null){
-                    byte[] b=Bili.imageBytes(key);made=decode(null,b);
-                    if(made!=null&&current==generation){
-                        try(FileOutputStream f=new FileOutputStream(dest)){f.write(b);}
-                        if(++writes%24==0)trim(dir);
-                    }
-                }
-            }catch(Exception ignored){}
+            try{made=read(app,key,file->bitmap(file,false));}catch(Exception ignored){}
             final Bitmap ready=made;
             Bili.MAIN.post(()->{
                 List<Consumer<Bitmap>> all=listeners.remove(key);
@@ -125,23 +117,61 @@ final class Photos {
             });
         });
     }
-    static Bitmap full(Context c,String src)throws Exception{
-        String key=Clip.norm(src);File file=new File(dir(c),digest(key)+".bin");
-        if(file.isFile()){
-            Bitmap local=decode(file,null,true);if(local!=null)return local;
+    private interface Reader<T>{T decode(File file)throws IOException;}
+    // Share the encoded file across sizes. Each view owns its decoder and animation timeline.
+    private static <T> T read(Context c,String key,Reader<T> reader)throws Exception{
+        int current=generation;
+        synchronized(locks[key.hashCode()&(locks.length-1)]){
+            if(Thread.currentThread().isInterrupted())throw new InterruptedIOException();
+            File dir=dir(c),dest=new File(dir,digest(key)+".bin");
+            if(dest.isFile()){
+                try{
+                    T local=reader.decode(dest);
+                    if(local!=null)return local;
+                }catch(IOException corrupt){/* replace unreadable cache entries */}
+                dest.delete();
+            }
+            if(!dir.isDirectory())dir.mkdirs();
+            File tmp=File.createTempFile("photo-",".tmp",dir);
+            try{
+                Bili.downloadImage(key,tmp);
+                T result=reader.decode(tmp);
+                if(result!=null&&current==generation&&tmp.renameTo(dest)){
+                    if(writes.incrementAndGet()%24==0||dest.length()>1024*1024)trim(dir);
+                }
+                return result;
+            }finally{tmp.delete();}
         }
-        return decode(null,Bili.imageBytes(key),true);
     }
-    static Bitmap decode(File f,byte[] content){return decode(f,content,false);}
-    private static Bitmap decode(File f,byte[] content,boolean full){
+    static Drawable picture(Context c,String src,boolean full)throws Exception{
+        return read(c,Clip.norm(src),file->{
+            if(Build.VERSION.SDK_INT>=28)return modern(file,full);
+            Bitmap image=bitmap(file,full);
+            return image==null?null:new BitmapDrawable(c.getResources(),image);
+        });
+    }
+    @android.annotation.TargetApi(28)
+    private static Drawable modern(File file,boolean full)throws IOException{
+        Drawable image=ImageDecoder.decodeDrawable(ImageDecoder.createSource(file),(decoder,info,source)->{
+            int w=info.getSize().getWidth(),h=info.getSize().getHeight();
+            decoder.setTargetSampleSize(sample(w,h,full));
+        });
+        if(image instanceof AnimatedImageDrawable animation)
+            animation.setRepeatCount(AnimatedImageDrawable.REPEAT_INFINITE);
+        return image;
+    }
+    private static int sample(int w,int h,boolean full){
+        if(w<=0||h<=0)throw new IllegalArgumentException("Invalid image dimensions");
+        int size=1,max=full?3000:Math.min(1050,Math.max(600,Ui.dp(325)));
+        while(Math.max(h,w)/size>max||(long)w*h/size/size>(full?3000000L:1000000L))size*=2;
+        return size;
+    }
+    private static Bitmap bitmap(File f,boolean full){
         BitmapFactory.Options o=new BitmapFactory.Options();o.inJustDecodeBounds=true;
-        if(f==null)BitmapFactory.decodeByteArray(content,0,content.length,o);else BitmapFactory.decodeFile(f.toString(),o);
-        if(o.outWidth<=0||o.outHeight<=0||o.outWidth>16000||o.outHeight>16000)return null;
-        o.inJustDecodeBounds=false;o.inSampleSize=1;
-        int max=full?3000:Math.min(1050,Math.max(600,Ui.dp(325)));
-        while(Math.max(o.outHeight,o.outWidth)/o.inSampleSize>max||
-              (long)o.outWidth*o.outHeight/o.inSampleSize/o.inSampleSize>(full?3000000L:1000000L))o.inSampleSize*=2;
-        return f==null?BitmapFactory.decodeByteArray(content,0,content.length,o):BitmapFactory.decodeFile(f.toString(),o);
+        BitmapFactory.decodeFile(f.getPath(),o);
+        if(o.outWidth<1||o.outHeight<1)return null;
+        o.inJustDecodeBounds=false;o.inSampleSize=sample(o.outWidth,o.outHeight,full);
+        return BitmapFactory.decodeFile(f.getPath(),o);
     }
     static String digest(String s)throws Exception{
         byte[] hash=MessageDigest.getInstance("SHA-256").digest(s.getBytes("UTF-8"));
@@ -149,7 +179,7 @@ final class Photos {
     }
     static File dir(Context c){return new File(c.getCacheDir(),"thumbnails");}
     private static void trim(File dir){
-        File[] fs=dir.listFiles();if(fs==null)return;
+        File[] fs=dir.listFiles((d,name)->name.endsWith(".bin"));if(fs==null)return;
         Arrays.sort(fs,Comparator.comparingLong(File::lastModified));long len=0;
         for(File f:fs)len+=f.length();
         for(File f:fs){if(len<80L*1024*1024)break;long n=f.length();if(f.delete())len-=n;}

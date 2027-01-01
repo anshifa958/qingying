@@ -173,7 +173,7 @@ public final class CastLiveTest {
         }finally{live.close();}
         reject(SEG+"#EXT-X-BYTERANGE:40\nexample.mp4");
         reject(SEG+"#EXT-X-BYTERANGE:40@1\nfirst.mp4\n"+SEG+"#EXT-X-BYTERANGE:40\nsecond.mp4");
-        reject(SEG+"#EXT-X-BYTERANGE:99999999@0\nlarge.mp4");
+        reject(SEG+"#EXT-X-BYTERANGE:99@9223372036854775800\ninvalid.mp4");
         reject("#EXT-X-SESSION-KEY:METHOD=AES-128,URI=\"key\"\n"+variant+"other.m3u8");
         System.out.println("PASS split live audio, nested variants, CDN redirect and exact byte ranges");
     }
@@ -287,7 +287,24 @@ public final class CastLiveTest {
             System.out.println("PASS live "+mode+" "+ms+"ms, samples "+probe+", resumes "+resume);
         }finally{live.close();server.stop(0);pool.shutdownNow();client.connectionPool().evictAll();}
     }
+    static void largeObjects()throws Exception{
+        String body=HEADER+"#EXT-X-MEDIA-SEQUENCE:1\n#"+"x".repeat(1100000)+"\n"+SEG+"large.ts\n"+
+            SEG+"#EXT-X-BYTERANGE:3100000000@0\nlarge.mp4\n"+(SEG+"small.ts\n").repeat(3000);
+        byte[] payload=new byte[25*1024*1024];payload[0]=71;payload[payload.length-1]=97;
+        CastLive live=fixture(List.of(ROOT),url->url.toString().equals(ROOT)?bytes(body):payload);
+        try{
+            live.prepare();
+            check(playlist(live).contains("l1.ts"),"Retain first segment in large playlist");
+            try(CastRelay.File file=live.get("l1.ts")){
+                check(file.size()==payload.length,"Complete large segment");
+                ByteArrayOutputStream out=new ByteArrayOutputStream();
+                file.writer().copy(file.size()-1,1,out);
+                check(out.toByteArray()[0]==97,"Read final byte from disk");
+            }
+        }finally{live.close();}
+    }
     public static void main(String[] args)throws Exception{
+        largeObjects();
         rolling();fragmented();externalParts();splitRanges();
         mismatches();
         for(String mode:List.of("truncated","no-validator","ignored","changed","bad-range","weak","blocked","playlist-blocked"))

@@ -31,7 +31,10 @@ final class Proto {
         if(field<1||tag<0||tag>0xffffffffL)throw new IOException("Invalid field tag");
         switch(wire){
             case 0:number=var();break;
-            case 1:advance(8);break;
+            case 1:
+                advance(8);
+                for(int i=0;i<8;i++)number|=(data[begin+i]&255L)<<(i*8);
+                break;
             case 2:advance(var());break;
             case 5:advance(4);break;
             default:throw new IOException("Unknown wire type");

@@ -2,6 +2,7 @@ package dev.qingying.viewer;
 
 import android.animation.ValueAnimator;
 import android.graphics.*;
+import android.graphics.drawable.*;
 import android.view.*;
 import android.view.animation.DecelerateInterpolator;
 import android.widget.*;
@@ -12,7 +13,7 @@ import static android.view.Gravity.*;
 
 /** Full-screen native viewer. Only the current picture and a dragged-in neighbor are retained. */
 final class PicturesPage extends Page {
-    interface Source {Bitmap read(String src)throws Exception;}
+    interface Source {Drawable read(String src)throws Exception;}
     private final List<String> urls;
     private final Source source;
     private final TextView count,retry;
@@ -30,7 +31,7 @@ final class PicturesPage extends Page {
     private final DecelerateInterpolator ease=new DecelerateInterpolator(1.7f);
 
     PicturesPage(MainActivity a,List<String> urls,int start){
-        this(a,urls,start,s->Photos.full(a.getApplicationContext(),s));
+        this(a,urls,start,s->Photos.picture(a.getApplicationContext(),s,true));
     }
     PicturesPage(MainActivity a,List<String> urls,int start,Source source){
         super(a);this.source=source;this.urls=new ArrayList<>(urls);
@@ -108,7 +109,7 @@ final class PicturesPage extends Page {
         lastSpan=span;lastFocusX=focusX;lastFocusY=focusY;
     }
     // A request belongs to the image view, so a slide can promote it without restarting the download.
-    private final class Picture extends ImageView {
+    private final class Picture extends GalleryImage {
         private Future<?> job;
         private int position=-1,version;
         Picture(){
@@ -121,14 +122,14 @@ final class PicturesPage extends Page {
             position=i;int id=++version;
             String src=urls.get(i);
             Bitmap preview=Photos.cached(Clip.norm(src));
-            if(preview!=null)setImageBitmap(preview);else setImageDrawable(null);
-            job=request(()->source.read(src),bitmap->loaded(id,bitmap),why->loaded(id,null));
+            setImageDrawable(preview==null?null:new BitmapDrawable(getResources(),preview));
+            job=request(()->source.read(src),image->loaded(id,image),why->loaded(id,null));
         }
-        private void loaded(int id,Bitmap bitmap){
+        private void loaded(int id,Drawable image){
             if(id!=version)return;
             job=null;
-            if(bitmap!=null)setImageBitmap(bitmap);
-            if(this==adjacent&&pendingStep!=0&&bitmap!=null)move(pendingStep);
+            if(image!=null)setImageDrawable(image);
+            if(this==adjacent&&pendingStep!=0&&image!=null)move(pendingStep);
             else loadingState();
         }
     }

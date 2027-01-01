@@ -7,9 +7,8 @@ import okhttp3.*;
 
 /** A live segment is buffered once, before any bytes are exposed to the renderer. */
 final class CastLiveTransfer implements AutoCloseable {
-    private static final int MAX_PLAYLIST=1024*1024, SAMPLE=4096;
-    static final int MAX_SEGMENT=24*1024*1024;
-    record Slice(long start,int size){}
+    private static final int SAMPLE=4096;
+    record Slice(long start,long size){}
     record Document(HttpUrl base,byte[] bytes){}
     interface Loader {Document playlist(HttpUrl url)throws IOException;}
     private static HttpUrl base(HttpUrl original,Response response){
@@ -28,20 +27,49 @@ final class CastLiveTransfer implements AutoCloseable {
     private volatile boolean closed;
     CastLiveTransfer(Call.Factory client,Headers headers){this.client=client;this.headers=headers;}
 
-    static final class Partial {
+    static final class Partial implements CastRelay.Write {
         final okio.Buffer data=new okio.Buffer();
+        private RandomAccessFile disk;
+        private File path;
+        long size;
+        int first;
         long total;
         HttpUrl base;
         String tag;
-        int offset(){
+        long offset(){
             // Signed links can point to independently packaged objects. A sequence number alone
             // cannot authorize splicing two byte streams, even for the same quality and codec.
-            return tag!=null&&total>data.size()?(int)data.size():0;
+            return tag!=null&&total>size?size:0;
         }
-        void start(Response r){
-            data.clear();total=r.body().contentLength();
+        public void close()throws IOException{
+            size=0;data.clear();tag=null;
+            try{if(disk!=null)disk.close();}
+            finally{disk=null;if(path!=null)path.delete();path=null;}
+        }
+        void start(Response r)throws IOException{
+            close();total=r.body().contentLength();
             String etag=r.header("ETag","");
             tag=etag.length()>2&&etag.startsWith("\"")&&etag.endsWith("\"")?etag:null;
+        }
+        // Spill large segments, retaining the validated prefix across CDN retries.
+        void append(byte[] bytes,int n,boolean playlist)throws IOException{
+            if(size==0)first=bytes[0]&255;
+            if(!playlist&&disk==null&&size+n>1024*1024){
+                path=File.createTempFile("qy-live-",".tmp");
+                disk=new RandomAccessFile(path,"rw");
+                disk.write(data.readByteArray());
+            }
+            if(disk==null)data.write(bytes,0,n);else disk.write(bytes,0,n);
+            size+=n;
+        }
+        public void copy(long off,long len,OutputStream out)throws IOException{
+            if(disk==null){data.copyTo(out,off,len);return;}
+            disk.seek(off);
+            byte[] buffer=new byte[65536];
+            while(len>0){
+                int n=(int)Math.min(buffer.length,len);
+                disk.readFully(buffer,0,n);out.write(buffer,0,n);len-=n;
+            }
         }
     }
     private Request.Builder request(HttpUrl url){
@@ -64,21 +92,20 @@ final class CastLiveTransfer implements AutoCloseable {
         }
         public Document playlist(HttpUrl url)throws IOException{
             Partial part=new Partial();
-            byte[] data=read(url,part,true,null);
-            return new Document(part.base,data);
+            read(url,part,true,null);
+            return new Document(part.base,part.data.readByteArray());
         }
-        byte[] segment(HttpUrl url,Partial partial,Slice slice)throws IOException{
-            byte[] data=read(url,partial,false,slice);
+        void segment(HttpUrl url,Partial partial,Slice slice)throws IOException{
             // A 206 without a matching strong validator must never be appended. Retry the
             // same, already identified HLS object in full, at most once.
-            if(data==null)data=read(url,partial,false,slice);
-            if(data==null||data.length<8||data[0]=='<'||data[0]=='{'||data[0]=='#')
+            if(!read(url,partial,false,slice)&&!read(url,partial,false,slice))
+                throw new IOException("Invalid live range");
+            if(partial.size<8||partial.first=='<'||partial.first=='{'||partial.first=='#')
                 throw new IOException("Invalid live media");
-            return data;
         }
-        private byte[] read(HttpUrl url,Partial part,boolean playlist,Slice slice)throws IOException{
+        private boolean read(HttpUrl url,Partial part,boolean playlist,Slice slice)throws IOException{
             checkOpen();
-            int limit=playlist?MAX_PLAYLIST:MAX_SEGMENT,offset=part.offset();
+            long offset=part.offset();
             Request.Builder req=request(url);
             long start=slice==null?0:slice.start();
             if(slice!=null||offset>0)req.header("Range","bytes="+(start+offset)+"-"+(start+(slice==null?part.total:slice.size())-1));
@@ -92,7 +119,7 @@ final class CastLiveTransfer implements AutoCloseable {
                     (n,at)->new Probe(lookup,n,playlist?0:at));
                 try(watch;Response r=call.execute()){
                     ResponseBody body=r.body();
-                    if(body==null||body.contentLength()>limit||(!playlist&&!media(body)))
+                    if(body==null||(!playlist&&!media(body)))
                         throw new IOException("Invalid live response");
                     if(playlist)part.base=base(url,r);
                     if(slice!=null){
@@ -101,7 +128,7 @@ final class CastLiveTransfer implements AutoCloseable {
                                 ||body.contentLength()>=0&&body.contentLength()!=slice.size()-offset
                                 ||offset>0&&!part.tag.equals(r.header("ETag"))){
                             if(offset==0)throw new IOException("Invalid live byte range");
-                            part.data.clear();part.tag=null;return null;
+                            part.close();return false;
                         }
                         if(offset==0){part.start(r);part.total=slice.size();}
                     }else if(r.code()==200)part.start(r);
@@ -109,18 +136,18 @@ final class CastLiveTransfer implements AutoCloseable {
                         String wanted="bytes "+offset+"-"+(part.total-1)+"/"+part.total;
                         if(r.code()!=206||!wanted.equals(r.header("Content-Range"))||!part.tag.equals(r.header("ETag"))
                                 ||body.contentLength()>=0&&body.contentLength()!=part.total-offset){
-                            part.data.clear();part.tag=null;return null;
+                            part.close();return false;
                         }
                     }else throw new IOException("Unavailable live object");
                     byte[] buffer=new byte[16384];
                     InputStream in=body.byteStream();
                     for(int n;(n=in.read(buffer))!=-1;){
-                        if(part.data.size()+n>limit||part.total>=0&&part.data.size()+n>part.total)
+                        if(part.total>=0&&n>part.total-part.size)
                             throw new IOException("Excess live data");
-                        watch.arrived(n);part.data.write(buffer,0,n);watch.resume();
+                        watch.arrived(n);part.append(buffer,n,playlist);watch.resume();
                     }
-                    if(part.data.size()==0||part.total>=0&&part.data.size()!=part.total)throw new EOFException();
-                    return part.data.readByteArray();
+                    if(part.size==0||part.total>=0&&part.size!=part.total)throw new EOFException();
+                    return true;
                 }finally{next=watch.next;}
             }catch(RejectedExecutionException stopped){throw new InterruptedIOException();}
             finally{calls.remove(call);}
@@ -154,7 +181,7 @@ final class CastLiveTransfer implements AutoCloseable {
         public Document playlist(HttpUrl url)throws IOException{
             try(Response r=open(request(url))){
                 ResponseBody body=r.body();
-                if(r.code()!=200||body==null||body.contentLength()>MAX_PLAYLIST||body.source().request(MAX_PLAYLIST+1L))
+                if(r.code()!=200||body==null)
                     throw new IOException("Invalid probe playlist");
                 return new Document(base(url,r),body.bytes());
             }

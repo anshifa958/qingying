@@ -62,16 +62,16 @@ final class Bili {
         });
     }
     private static boolean domain(String host,String parent){return host!=null&&(host.equals(parent)||host.endsWith("."+parent));}
-    static byte[] imageBytes(String address)throws IOException{
-        return transfer(address,true,"image/*",null,null,false,in->{
-            ByteArrayOutputStream out=new ByteArrayOutputStream();
-            byte[] buf=new byte[16384];int n;
-            while((n=in.read(buf))!=-1){
-                if(Thread.currentThread().isInterrupted())throw new InterruptedIOException();
-                if(out.size()+n>6*1024*1024)throw new Problem("图片过大");
-                out.write(buf,0,n);
+    static void downloadImage(String address,File target)throws IOException{
+        transfer(address,true,"image/*",null,null,false,in->{
+            try(OutputStream out=new FileOutputStream(target)){
+                byte[] buf=new byte[32768];int n;
+                while((n=in.read(buf))!=-1){
+                    if(Thread.currentThread().isInterrupted())throw new InterruptedIOException();
+                    out.write(buf,0,n);
+                }
             }
-            return out.toByteArray();
+            return null;
         });
     }
     static List<DmPacket.Line> danmaku(long cid,int segment)throws IOException{

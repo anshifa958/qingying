@@ -24,12 +24,23 @@ final class PhotoGrid {
         int total=sources.size(),n=Math.min(9,total),cols=n==1?1:n==2||n==4?2:3;
         for(int start=0;start<n;start+=cols){
             LinearLayout row=row(a);
+            boolean wideGif=false;
             for(int j=0;j<cols;j++){
                 if(j>0)row.addView(space(a),lin(dp(4),1));
                 int index=start+j;
                 if(index>=n){row.addView(space(a),weight(0,1));continue;}
                 AutoHeight tile=new AutoHeight(a,n==1?aspect:1,0);cut(tile,5);
-                tile.addView(Photos.make(a,sources.get(index)),box(M,M));
+                String url=sources.get(index);
+                String path=android.net.Uri.parse(url).getPath();
+                String name=path==null?"":path.toLowerCase(Locale.ROOT);
+                boolean still=name.endsWith(".jpg")||name.endsWith(".jpeg")||name.endsWith(".png");
+                tile.addView(still?Photos.make(a,url):new GalleryImage.Tile(a,url),box(M,M));
+                if(name.endsWith(".gif")){
+                    wideGif=n==1&&aspect>1.5f;
+                    TextView gif=label(a,"GIF",10,WHITE);gif.setBackground(round(0x99000000,4));
+                    pad(gif,5,1,5,1);
+                    tile.addView(gif,pos(W,W,android.view.Gravity.TOP|android.view.Gravity.RIGHT,dp(5),dp(5)));
+                }
                 if(index==n-1&&total>n){
                     TextView badge=label(a,"+"+(total-n),21,WHITE);badge.setBackgroundColor(0x80000000);tile.addView(badge,box(M,M));
                 }
@@ -41,7 +52,9 @@ final class PhotoGrid {
                 });
                 row.addView(tile,weight(0,W));
             }
-            int max=compact&&n==1?Math.min(dp(170),a.getResources().getDisplayMetrics().widthPixels/2):M;
+            int max=compact&&n==1&&!wideGif?Math.min(dp(170),a.getResources().getDisplayMetrics().widthPixels/2):M;
+            // Give a single landscape GIF 15/16 of the actual comment column.
+            if(compact&&wideGif)row.setWeightSum(16f/15);
             int inset=compact?0:dp(12);card.addView(row,marg(max,W,inset,dp(4),inset,compact?dp(6):0));
         }
     }

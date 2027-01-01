@@ -5,6 +5,7 @@ import android.text.SpannableString;
 import android.text.style.ForegroundColorSpan;
 import android.view.*;
 import android.widget.*;
+import java.io.File;
 import java.util.*;
 import java.util.concurrent.Future;
 import org.json.*;
@@ -119,7 +120,8 @@ final class SeekPreview extends LinearLayout {
         int index=story.at(second)/story.count;
         if(index==loaded||failed.contains(index))return;
         int stamp=version;Story source=story;loading=index;
-        job=Bili.load(()->source.decode(index),bitmap->{
+        File dir=getContext().getCacheDir();
+        job=Bili.load(()->source.decode(index,dir),bitmap->{
             if(stamp!=version)return;loading=-1;
             if(bitmap==null)failed.add(index);else{sheet=bitmap;loaded=index;}
             drawFrame();
@@ -153,18 +155,22 @@ final class SeekPreview extends LinearLayout {
             for(int n=0;n<address.length;n++)address[n]=Clip.norm(urls.optString(n));
             return new Story(x,y,times,address);
         }
-        Bitmap decode(int index)throws Exception{
-            byte[] data=Bili.imageBytes(pages[index]);
-            return decode(data);
+        Bitmap decode(int index,File dir)throws Exception{
+            File tmp=File.createTempFile("story-",".tmp",dir);
+            try{
+                Bili.downloadImage(pages[index],tmp);
+                return decode(tmp);
+            }finally{tmp.delete();}
         }
-        static Bitmap decode(byte[] data){
+        static Bitmap decode(File file){
             BitmapFactory.Options o=new BitmapFactory.Options();o.inJustDecodeBounds=true;
-            BitmapFactory.decodeByteArray(data,0,data.length,o);
-            if(o.outWidth<1||o.outHeight<1||o.outWidth>20000||o.outHeight>20000)return null;
+            BitmapFactory.decodeFile(file.getPath(),o);
+            if(o.outWidth<1||o.outHeight<1)return null;
             int sample=1;
-            while((long)o.outWidth*o.outHeight/sample/sample>3350000L)sample*=2;
+            while((long)o.outWidth*o.outHeight/sample/sample>3350000L||
+                    Math.max(o.outWidth,o.outHeight)/sample>20000)sample*=2;
             o.inJustDecodeBounds=false;o.inSampleSize=sample;o.inPreferredConfig=Bitmap.Config.RGB_565;
-            return BitmapFactory.decodeByteArray(data,0,data.length,o);
+            return BitmapFactory.decodeFile(file.getPath(),o);
         }
     }
 }

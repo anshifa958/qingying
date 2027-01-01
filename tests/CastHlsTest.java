@@ -43,6 +43,9 @@ public final class CastHlsTest {
             ok(v.segments()[0].offset()==91+8*version);
             ok(v.segments()[1].offset()==108+8*version&&v.segments()[1].size()==12);
             ok(v.init().length==28&&v.millis()==4000);
+            byte[] large=data.clone();
+            ByteBuffer.wrap(large).putInt(60+version*8,150*1024*1024);
+            ok(CastHls.parse(large,true,4).segments()[0].size()==150*1024*1024);
             for(String name:new String[]{"avc1.640028","hev1.1.6.L153.B0","av01.0.12M.08","dvh1.05.06","dvhe.08.07"}){
                 String master=new String(CastHls.master(v,v,name,"mp4a.40.2",1920,1080),US_ASCII);
                 ok(master.contains("CODECS=\""+name+",mp4a.40.2\""));

@@ -24,7 +24,10 @@ final class CastRelay implements AutoCloseable {
         File get(String name)throws IOException;
         void close();
     }
-    interface Write {void copy(long from,long count,OutputStream out)throws IOException;}
+    interface Write extends Closeable {
+        void copy(long from,long count,OutputStream out)throws IOException;
+        default void close()throws IOException{}
+    }
     private final Resource resource;
     private final InetAddress local,peer;
     private final BooleanSupplier allowed;
@@ -53,10 +56,10 @@ final class CastRelay implements AutoCloseable {
     private boolean live(){return !closed.get()&&allowed.getAsBoolean();}
     private CastHls.Track index(boolean picture)throws IOException{
         ByteArrayOutputStream data=new ByteArrayOutputStream();
-        for(int size=32768;size<=CastHls.MAX_HEADER&&live();size*=4){
+        for(int size=32768;live();size=(int)Math.min(Integer.MAX_VALUE,size*2L)){
             source.copy(picture,data.size(),size-data.size(),data);
             try{return CastHls.parse(data.toByteArray(),picture,seconds);}
-            catch(CastHls.More incomplete){if(data.size()<size)break;}
+            catch(CastHls.More incomplete){if(data.size()<size||size==Integer.MAX_VALUE)break;}
         }
         throw new IOException("Missing media index");
     }
@@ -118,7 +121,8 @@ final class CastRelay implements AutoCloseable {
         if(resource!=null)resource.close();else source.close();
         workers.shutdownNow();
     }
-    record File(long size,boolean video,String mime,Write writer,boolean media){
+    record File(long size,boolean video,String mime,Write writer,boolean media) implements Closeable {
+        public void close()throws IOException{writer.close();}
         File(long size,boolean video,String mime,Write writer){this(size,video,mime,writer,true);}
         static File bytes(byte[] data,String mime){
             return new File(data.length,true,mime,(off,len,out)->out.write(data,(int)off,(int)len),false);
@@ -161,13 +165,13 @@ final class CastRelay implements AutoCloseable {
         throw new IOException("Malformed request");
     }
     private void serve(Socket socket){
+        File f=null;
         try(socket){
             socket.setSoTimeout(4500);
             String[] lines=request(socket).split("\r\n");
             String[] first=lines[0].split(" ");
             OutputStream out=socket.getOutputStream();
             boolean head=first.length==3&&first[0].equals("HEAD");
-            File f=null;
             if(live()&&first.length==3&&(head||first[0].equals("GET"))&&first[1].startsWith(path)){
                 reading.incrementAndGet();
                 try{f=file(first[1].substring(path.length()));}
@@ -214,7 +218,10 @@ final class CastRelay implements AutoCloseable {
             finally{reading.decrementAndGet();}
         }catch(UpstreamException unavailable){failed=true;}
         catch(IOException|RuntimeException closedByTV){/* A seek can abandon in-flight reads. */}
-        finally{clients.remove(socket);}
+        finally{
+            if(f!=null)try{f.close();}catch(IOException ignored){}
+            clients.remove(socket);
+        }
     }
     static final class UpstreamException extends IOException{}
 }

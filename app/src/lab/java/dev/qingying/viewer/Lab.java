@@ -244,7 +244,7 @@ public final class Lab extends Application implements Application.ActivityLifecy
         gallery=new PicturesPage(a,Arrays.asList("1","2","3"),0,s->{
             int i=Integer.parseInt(s);
             android.graphics.Bitmap bm=android.graphics.Bitmap.createBitmap(i==2?140:280,i==2?360:190,android.graphics.Bitmap.Config.ARGB_8888);
-            bm.eraseColor(0xff007600+i);return bm;
+            bm.eraseColor(0xff007600+i);return new android.graphics.drawable.BitmapDrawable(getResources(),bm);
         });
         a.push(gallery);
         await(()->visiblePic()!=null&&gallery.getWidth()>0,()->main.postDelayed(()->{
@@ -334,12 +334,16 @@ public final class Lab extends Application implements Application.ActivityLifecy
             check(SeekPreview.Story.parse(d)==null,"Zero-size storyboard accepted");
             android.graphics.Bitmap source=android.graphics.Bitmap.createBitmap(2560,1440,android.graphics.Bitmap.Config.RGB_565);
             source.eraseColor(android.graphics.Color.GREEN);
-            java.io.ByteArrayOutputStream data=new java.io.ByteArrayOutputStream();
-            source.compress(android.graphics.Bitmap.CompressFormat.PNG,100,data);source.recycle();
-            android.graphics.Bitmap load=SeekPreview.Story.decode(data.toByteArray());
-            check(load!=null&&load.getWidth()==1280&&load.getHeight()==720,"Storyboard sample ratio");
-            load.recycle();
-            check(SeekPreview.Story.decode(new byte[]{1,2,3})==null,"Bad sprite should leave only the time visible");
+            java.io.File sprite=java.io.File.createTempFile("test-",".tmp",getCacheDir());
+            try{
+                check(SeekPreview.Story.decode(sprite)==null,"Bad sprite should leave only the time visible");
+                try(java.io.FileOutputStream out=new java.io.FileOutputStream(sprite)){
+                    source.compress(android.graphics.Bitmap.CompressFormat.PNG,100,out);
+                }
+                android.graphics.Bitmap load=SeekPreview.Story.decode(sprite);
+                check(load!=null&&load.getWidth()==1280&&load.getHeight()==720,"Storyboard sample ratio");
+                load.recycle();
+            }finally{sprite.delete();source.recycle();}
             android.widget.LinearLayout pictures=Ui.col(a);
             org.json.JSONArray array=new org.json.JSONArray();
             for(int i=1;i<=10;i++)array.put(new org.json.JSONObject().put("img_src","https://example.invalid/image"+i));

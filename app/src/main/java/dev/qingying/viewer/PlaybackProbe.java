@@ -11,7 +11,7 @@ import okio.BufferedSource;
 /** A bounded check of one same-quality alternative. Only the player thread can commit a move. */
 @androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
 final class PlaybackProbe implements PlaybackStall.Probe {
-    private static final int SAMPLE=4096,MAX_PLAYLIST=64*1024;
+    private static final int SAMPLE=4096;
     static final long TIMEOUT_MS=PlaybackStall.PROBE_TIMEOUT_MS;
     private static final ExecutorService WORKERS=Executors.newFixedThreadPool(2,r->{
         Thread t=new Thread(r,"media-probe");t.setDaemon(true);return t;
@@ -88,11 +88,9 @@ final class PlaybackProbe implements PlaybackStall.Probe {
         HlsPlaylist list;
         HttpUrl base;
         try(Response r=open(url,null)){
-            if(!r.isSuccessful()||r.body()==null||r.body().contentLength()>MAX_PLAYLIST)throw new IOException();
-            BufferedSource body=r.body().source();
-            if(body.request(MAX_PLAYLIST+1)){active.cancel();throw new IOException();}
+            if(!r.isSuccessful()||r.body()==null)throw new IOException();
             base=r.request().url();
-            list=new HlsPlaylistParser().parse(Uri.parse(base.toString()),new ByteArrayInputStream(body.readByteArray()));
+            list=new HlsPlaylistParser().parse(Uri.parse(base.toString()),r.body().byteStream());
         }
         if(!nested&&list instanceof HlsMultivariantPlaylist master&&!master.variants.isEmpty()){
             checkPlaylist(resolve(base,master.variants.get(0).url.toString()),true);return;

@@ -14,7 +14,7 @@ import dev.qingying.viewer.CastLiveTransfer.Slice;
  * Never expose CDN URLs to the LAN, or accept a URL supplied by a receiver. */
 final class CastLive implements CastRelay.Resource {
     private static final Pattern ATTR=Pattern.compile("(?:^|,)\\s*([A-Z0-9-]+)=(?:\"([^\"]*)\"|([^,]*))");
-    private static final Pattern RANGE=Pattern.compile("([0-9]{1,9})(?:@([0-9]{1,17}))?");
+    private static final Pattern RANGE=Pattern.compile("([0-9]+)(?:@([0-9]+))?");
     private static final Pattern TAG=Pattern.compile("#EXT(?:INF|-X-(?:VERSION|TARGETDURATION|MEDIA-SEQUENCE|DISCONTINUITY-SEQUENCE|PROGRAM-DATE-TIME)):[^\\r\\n]*");
     // Match across rolling windows by media identity, never by list position or a host substitution.
     private record Key(long sequence,long discontinuity,String name,String duration,String map,
@@ -113,10 +113,12 @@ final class CastLive implements CastRelay.Resource {
         if(description==null)return null;
         Matcher m=RANGE.matcher(description);
         if(!m.matches())throw new IOException("Invalid live range");
-        int size=Integer.parseInt(m.group(1));
-        long start=m.group(2)==null?implicit:Long.parseLong(m.group(2));
-        if(start<0||size<=0||size>CastLiveTransfer.MAX_SEGMENT)throw new IOException("Invalid live range");
-        return new Slice(start,size);
+        try{
+            long size=Long.parseLong(m.group(1));
+            long start=m.group(2)==null?implicit:Long.parseLong(m.group(2));
+            if(start<0||size<=0||start>Long.MAX_VALUE-size)throw new IOException("Invalid live range");
+            return new Slice(start,size);
+        }catch(NumberFormatException e){throw new IOException("Invalid live range",e);}
     }
     private record Variant(String uri,String audio,long pixels,int codec,long bandwidth){}
     private static Variant variant(String uri,Map<String,String> attrs){
@@ -221,7 +223,8 @@ final class CastLive implements CastRelay.Resource {
                     ||line.equals("#EXT-X-DISCONTINUITY")||line.equals("#EXT-X-INDEPENDENT-SEGMENTS")
                     ||line.equals("#EXT-X-ENDLIST"))list.lines.add(line);
             }else{
-                if(duration==null||++count>512)throw new IOException("Invalid media playlist");
+                if(duration==null)throw new IOException("Invalid media playlist");
+                count++;
                 HttpUrl segment=resolve(url,line);
                 Slice bytes=slice(range,segment.equals(previous)?nextStart:-1);
                 previous=segment;nextStart=bytes==null?-1:bytes.start()+bytes.size();range=null;
@@ -231,26 +234,28 @@ final class CastLive implements CastRelay.Resource {
                 duration=null;
             }
         }
-        if(count==0||duration!=null||list.objects.size()>640)throw new IOException("Empty media playlist");
+        if(count==0||duration!=null)throw new IOException("Empty media playlist");
         return list;
     }
     private String register(Part part){
-        for(Map.Entry<String,Part> e:parts.entrySet()){
-            Part old=e.getValue();
-            if(part.equals(old)||part.key.sequence>=0&&part.key.equals(old.key))return e.getKey();
-        }
         return "l"+(++serial)+(part.key.init?".mp4":part.key.mp4?".m4s":
             part.key.audio&&part.key.name.endsWith(".aac")?".aac":".ts");
     }
     private byte[] publish(Playlist list){
+        Map<Object,String> names=new HashMap<>();
+        parts.forEach((name,p)->names.put(p.key.sequence>=0?p.key:p,name));
         for(Map.Entry<Integer,Part> e:list.objects.entrySet()){
             Part p=e.getValue();
-            String name=register(p);
+            String name=names.computeIfAbsent(p.key.sequence>=0?p.key:p,k->register(p));
             parts.remove(name);parts.put(name,p);
             list.lines.set(e.getKey(),p.key.init?"#EXT-X-MAP:URI=\""+name+"\"":name);
         }
-        while(parts.size()>2560)parts.remove(parts.keySet().iterator().next());
         return (String.join("\n",list.lines)+"\n").getBytes(StandardCharsets.UTF_8);
+    }
+    private void trimParts(Playlist list){
+        long active=list.objects.size()+(list.audio==null?0L:list.audio.objects.size());
+        Iterator<String> old=parts.keySet().iterator();
+        while(parts.size()>Math.max(2560L,active*2)){old.next();old.remove();}
     }
     // A probe only builds a private snapshot. Commit after the playlist or the requested
     // segment has actually succeeded. A late concurrent request cannot demote the winner.
@@ -282,9 +287,9 @@ final class CastLive implements CastRelay.Resource {
                     commit(index,list);
                     if(list.audio==null){
                         if(split)throw new IOException("Missing HLS audio");
-                        return publish(list);
+                        byte[] data=publish(list);trimParts(list);return data;
                     }
-                    picture=publish(list);sound=publish(list.audio);splitAt=System.nanoTime();split=true;
+                    picture=publish(list);sound=publish(list.audio);trimParts(list);splitAt=System.nanoTime();split=true;
                     return ("#EXTM3U\n#EXT-X-VERSION:7\n"+
                         "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"Audio\",DEFAULT=YES,AUTOSELECT=YES,URI=\"audio.m3u8\"\n"+
                         "#EXT-X-STREAM-INF:BANDWIDTH="+list.bandwidth+",AUDIO=\"a\"\nvideo.m3u8\n").getBytes(StandardCharsets.UTF_8);
@@ -296,8 +301,7 @@ final class CastLive implements CastRelay.Resource {
         }
         throw new IOException("Live playlist unavailable");
     }
-    private byte[] segment(Part requested)throws IOException{
-        CastLiveTransfer.Partial bytes=new CastLiveTransfer.Partial();
+    private void segment(Part requested,CastLiveTransfer.Partial bytes)throws IOException{
         Map<Integer,Playlist> candidates=new ConcurrentHashMap<>();
         int index;
         synchronized(this){
@@ -318,9 +322,9 @@ final class CastLive implements CastRelay.Resource {
                     if(list==null)list=load(index,attempt);
                     part=list.match(requested.key);
                 }
-                byte[] data=attempt.segment(part.url,bytes,part.key.range);
+                attempt.segment(part.url,bytes,part.key.range);
                 if(index>route)commit(index,list);
-                return data;
+                return;
             }catch(IOException error){
                 if(Thread.currentThread().isInterrupted())throw error;
                 index=Math.max(route,attempt.next);
@@ -346,10 +350,12 @@ final class CastLive implements CastRelay.Resource {
         Part part;
         synchronized(this){part=parts.get(name);}
         if(part==null)return null;
-        byte[] data=segment(part);
+        CastLiveTransfer.Partial data=new CastLiveTransfer.Partial();
+        try{segment(part,data);}
+        catch(IOException|RuntimeException failure){data.close();throw failure;}
         boolean audio=part.key.audio;
         String mime=part.key.mp4?(audio?"audio/mp4":"video/mp4"):(name.endsWith(".aac")?"audio/aac":"video/mp2t");
-        return new CastRelay.File(data.length,!audio,mime,(off,len,out)->out.write(data,(int)off,(int)len),!part.key.init);
+        return new CastRelay.File(data.size,!audio,mime,data,!part.key.init);
     }
     public void close(){closed=true;fetch.close();}
 }

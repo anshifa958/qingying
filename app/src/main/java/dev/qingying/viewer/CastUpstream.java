@@ -141,7 +141,6 @@ final class CastUpstream implements CastRelay.Source {
         long end=offset+length-1;
         byte[] buffer=new byte[32768];
         PlaybackRoutes retired=isVideo?retiredVideo:retiredAudio;
-        int windows=0;
         for(int i=selected.get();i<urls.size()&&!closed;i=selected.get()){
             Request request=new Request.Builder().url(urls.get(i)).headers(headers)
                 .header("Accept-Encoding","identity").header("Range","bytes="+offset+"-"+end).build();
@@ -162,9 +161,8 @@ final class CastUpstream implements CastRelay.Source {
                         if(through<offset||through>end||(!"*".equals(match.group(3))&&Long.parseLong(match.group(3))<=through)
                                 ||reply.body().contentLength()>=0&&reply.body().contentLength()!=through-offset+1)
                             throw new IOException("Invalid CDN range");
-                    }else if(reply.code()==200&&offset<=CastHls.MAX_HEADER&&reply.body().contentLength()>end){
-                        // Some origins ignore Range. Bound the discarded prefix rather than downloading
-                        // the entire video again on a long seek.
+                    }else if(reply.code()==200&&reply.body().contentLength()>end){
+                        // Some origins ignore Range. Skip to the requested byte in constant memory.
                         long skip=offset;
                         while(skip>0){
                             int n=in.read(buffer,0,(int)Math.min(buffer.length,skip));
@@ -181,7 +179,6 @@ final class CastUpstream implements CastRelay.Source {
                         offset+=read;watch.resume();
                     }
                     if(offset>end)return;
-                    if(++windows>256)throw new IOException("Too many short ranges");
                 }
             }catch(IOException failure){
                 if(sending||closed||Thread.currentThread().isInterrupted())throw failure;

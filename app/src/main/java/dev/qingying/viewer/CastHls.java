@@ -8,7 +8,6 @@ import java.util.*;
 /** A read-only HLS view of two indexed fMP4 files. Offsets are in the original CDN file. */
 final class CastHls {
     static final String MIME="application/vnd.apple.mpegurl";
-    static final int MAX_HEADER=2*1024*1024;
     static final class More extends IOException {}
     record Segment(long offset,int size){}
     record Track(byte[] init,byte[] playlist,Segment[] segments,long millis,int peak){}
@@ -25,7 +24,7 @@ final class CastHls {
                 if(b.remaining()<8)throw new More();
                 length=b.getLong();
             }
-            require(length>=b.position()-start&&length<=MAX_HEADER-start);
+            require(length>=b.position()-start&&length<=Integer.MAX_VALUE-start);
             int end=start+(int)length;
             if(end>head.length)throw new More();
             if(start==0)require(type==0x66747970); // ftyp
@@ -69,7 +68,7 @@ final class CastHls {
             int size=b.getInt(); // Negative sizes denote nested indices.
             long duration=u32(b);
             b.getInt();
-            require(size>0&&size<=128*1024*1024&&duration>0&&duration<=scale*120);
+            require(size>0&&duration>0&&duration<=scale*120);
             segments[i]=new Segment(offset,size);
             offset+=size;ticks+=duration;max=Math.max(max,duration);
             peak=Math.max(peak,Math.round(8.0*size*scale/duration));

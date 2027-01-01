@@ -141,8 +141,15 @@ final class MobileReplies {
                     else if(in.field==3)emotes.put(key,new JSONObject().put("url",value));
                 }
             }else if(in.field==9){
-                Proto picture=in.child();
-                while(picture.next())if(picture.field==1)pictures.put(new JSONObject().put("img_src",picture.text()));
+                Proto picture=in.child();JSONObject image=new JSONObject();
+                while(picture.next()){
+                    if(picture.field==1)image.put("img_src",picture.text());
+                    else if((picture.field==2||picture.field==3)&&picture.wire==1){
+                        int size=(int)Double.longBitsToDouble(picture.number);
+                        if(size>0)image.put(picture.field==2?"img_width":"img_height",size);
+                    }
+                }
+                if(image.has("img_src"))pictures.put(image);
             }
         }
         if(at.length()>0)result.put("at_name_to_mid",at);
