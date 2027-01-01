@@ -32,11 +32,14 @@ class GalleryImage extends ImageView {
     /** Scrolling outside a ScrollView's clip doesn't change aggregated visibility. */
     static final class Tile extends GalleryImage implements ViewTreeObserver.OnPreDrawListener {
         private final String url;
+        private final boolean chat;
         private final Rect bounds=new Rect();
         private Future<?> request;
         private int version;
-        Tile(Context c,String url){
-            super(c);this.url=url;setScaleType(ScaleType.CENTER_CROP);setBackgroundColor(Ui.faint);
+        Tile(Context c,String url){this(c,url,false);}
+        Tile(Context c,String url,boolean chat){
+            super(c);this.url=url;this.chat=chat;
+            setScaleType(chat?ScaleType.FIT_CENTER:ScaleType.CENTER_CROP);setBackgroundColor(Ui.faint);
         }
         @Override protected void onAttachedToWindow(){
             super.onAttachedToWindow();
@@ -58,10 +61,9 @@ class GalleryImage extends ImageView {
             if(!isShown()||!getGlobalVisibleRect(bounds))release();
             else if(request==null){
                 int id=++version;
-                Context app=getContext().getApplicationContext();
-                request=Bili.load(()->Photos.picture(app,url,false),image->{
+                request=Photos.thumbnail(getContext(),url,chat,image->{
                     if(id==version)setImageDrawable(image);
-                },ignored->{});
+                });
             }
             return true;
         }

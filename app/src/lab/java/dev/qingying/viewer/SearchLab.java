@@ -353,13 +353,37 @@ final class SearchLab {
             &&!LiveChat.Text.event(event,"").own,"Live ownership requires the sender account");
         byte[] creator=message(1,100,2,"示例",4,"//i.example.com/face",5,6,8,1);
         byte[] content=message(1,"@朋友 [表情]",7,message(1,"朋友",2,201),
-            3,message(1,"[表情]",2,message(2,"https://i.example.com/img")),9,message(1,"//i.example.com/pic"));
+            3,message(1,"[表情]",2,message(7,"//i.example.com/moving.gif",2,"https://i.example.com/img")),
+            3,message(1,"[自定义]",2,message(7,"//i.example.com/custom.gif")),
+            3,message(1,"[普通]",2,message(2,"//i.example.com/still.png")),9,message(1,"//i.example.com/pic"));
         byte[] org=message(1,101,2,"机构",4,"//i.example.com/org",6,1);
         byte[] child=message(2,81,5,101,6,78,7,78,12,content,13,org,14,message(23,"12分钟前发布"));
         byte[] root=message(1,child,2,78,5,100,9,8,10,31,11,1,12,content,13,creator,14,message(1,1,23,"1小时前发布",25,"位置"));
         byte[] page=message(1,message(4,0),2,root,3,message(16,99),4,root,14,root,20,message(1,"cursor"));
         JSONObject data=MobileReplies.decode(page,false,"");
         JSONObject row=data.getJSONArray("replies").getJSONObject(0);
+        JSONObject icons=row.getJSONObject("content").getJSONObject("emote");
+        check(Emotes.animation(icons.getJSONObject("[表情]")).equals("https://i.example.com/moving.gif")
+            &&Emotes.read(icons).get("[表情]").still().equals("https://i.example.com/img"),"Animated and still URLs remain distinct");
+        check(Emotes.animation(icons.getJSONObject("[自定义]")).endsWith("/custom.gif")
+            &&Emotes.animation(icons.getJSONObject("[普通]")).isEmpty(),"Custom GIF and static-only emote");
+        check(Emotes.animation(new JSONObject().put("gif_url","file:///bad")).isEmpty(),"Reject local emote");
+        JSONObject face=icons.getJSONObject("[表情]");
+        EmoteSource expectedFace=Emotes.read(icons).get("[表情]");
+        JSONArray nodes=new JSONArray().put(new JSONObject().put("text","[表情]").put("emoji",face));
+        check(expectedFace.equals(Emotes.nodes(nodes).get("[表情]")),"Post preserves both emote sources");
+        JSONArray style=new JSONArray().put(13,face).put(15,new JSONObject()
+            .put("extra",new JSONObject().put("emots",icons).toString()));
+        check(expectedFace.equals(Emotes.live("[表情]",style).get("[表情]")),"Full live emote animation");
+        check(expectedFace.equals(Emotes.live("弹幕[表情]",style).get("[表情]")),"Inline live emote animation");
+        check(Emotes.animation(new JSONObject().put("url","//i0.hdslb.com/icon.WEBP?v=2"))
+            .equals("https://i0.hdslb.com/icon.WEBP?v=2"),"Direct WebP with query string");
+        JSONObject picture=new JSONObject().put("url","//i0.hdslb.com/a.png").put("gif_url","//i0.hdslb.com/b.gif");
+        check(ChatPage.pictureUrl(picture).equals("https://i0.hdslb.com/b.gif"),"Chat prefers moving image");
+        check(ChatPage.pictureUrl(picture.put("gif_url","file:///bad")).equals("https://i0.hdslb.com/a.png")
+            &&ChatPage.pictureUrl(picture.put("url","https://hdslb.com.example.net/a")).isEmpty(),"Chat image fallback and host");
+        check(CommentsView.isUploader(100,100)&&!CommentsView.isUploader(101,100)&&!CommentsView.isUploader(0,0),
+            "Only a matching nonzero account gets an UP badge");
         check(CreatorAvatar.verification(row.getJSONObject("member"))==0,"Personal badge with proto3 default");
         check(CreatorAvatar.verification(row.getJSONArray("replies").getJSONObject(0).getJSONObject("member"))==1,
             "Organization badge in reply preview");
@@ -384,6 +408,8 @@ final class SearchLab {
         check(MobileReplies.decode(page,false,"cursor").getJSONObject("page").getString("next_offset").isEmpty(),"Repeated cursor");
         JSONObject thread=MobileReplies.decode(message(1,message(4,1),3,root,8,message(1,"ignored")),true,"");
         JSONObject nested=thread.getJSONArray("replies").getJSONObject(0);
+        check(Emotes.animation(nested.getJSONObject("content").getJSONObject("emote").getJSONObject("[表情]"))
+            .equals("https://i.example.com/moving.gif"),"Animated thread emote");
         check(CreatorAvatar.verification(nested.getJSONObject("member"))==1,"Organization badge in thread");
         check(thread.getJSONObject("page").getString("next_offset").isEmpty()&&new ReplyTarget.Recipient(nested,row).root.equals("78")
             &&ReplyTarget.reply(nested).equals("81"),"DetailList end and recipient");

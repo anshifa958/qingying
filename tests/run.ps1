@@ -11,7 +11,7 @@ $tests=@(Get-ChildItem -LiteralPath $PSScriptRoot -File -Filter '*Test.java')
 $files=@('Quality','DmPacket','HistoryRules','BadgePolicy','LoginState','LoginPolicy','FormState','FeedSource','FeedNumbers','Timeline','PlaybackPolicy','PlaySequence','Renderer','Constants','AppSign','PassportSigner','PiliSigner') | ForEach-Object { Join-Path $src "$_.java" }
 $files+=@('ScanCode','LiveQuality','LiveTags','PlaybackStart','PlaybackStall','PlaybackRoutes','CastRecovery','CacheRequest','CacheFile','DanmakuClock','DanmakuFile','DanmakuRules','Proto','CommentTime','FeedBatch','MobileQuery') | ForEach-Object { Join-Path $src "$_.java" }
 $files+=@("$src\CastHls.java","$src\CastRelay.java","$src\Wbi.java","$src\PlaybackDiagnostics.java","$src\PlaybackBuffer.java")
-& "$Jdk\bin\javac.exe" -encoding UTF-8 --release 17 -d $dest @files @($tests.FullName)
+& "$Jdk\bin\javac.exe" -encoding UTF-8 --release 17 -sourcepath "$project\app\src\main\java" -d $dest @files @($tests.FullName)
 if ($LASTEXITCODE) { throw 'Compilation failed.' }
 foreach($test in $tests) {
     & "$Jdk\bin\java.exe" -cp $dest "dev.qingying.viewer.$($test.BaseName)"

@@ -92,13 +92,26 @@ final class ChatPage extends Page {
             older.removeAllViews();older.addView(state(a,why,"重试",()->load(before)),lin(M,dp(176)));
         });
     }
-    static String textOf(JSONObject item){
-        String value=Clip.field(item,"content");JSONObject msg=item.optJSONObject("content");
-        if(msg==null)try{msg=new JSONObject(value);}catch(JSONException ignored){}
+    private static JSONObject payload(JSONObject item){
+        JSONObject msg=item.optJSONObject("content");
+        if(msg==null)try{msg=new JSONObject(Clip.field(item,"content"));}catch(JSONException ignored){}
+        return msg;
+    }
+    static String textOf(JSONObject item){return textOf(item,payload(item));}
+    static String pictureUrl(JSONObject content){
+        for(String field:new String[]{"gif_url","url","image_url"}){
+            String url=Clip.norm(Clip.field(content,field));
+            if(!url.startsWith("https://"))continue;
+            String host=android.net.Uri.parse(url).getHost();
+            if(host!=null&&(host.endsWith(".hdslb.com")||host.endsWith(".biliimg.com")))return url;
+        }
+        return "";
+    }
+    private static String textOf(JSONObject item,JSONObject msg){
         String text=Clip.or(Clip.field(msg,"content"),Clip.or(Clip.field(msg,"text"),Clip.field(msg,"title")));
         if(!text.isEmpty())return text;
         return switch(item.optInt("msg_type")){
-            case 1->msg==null?value:"[文字消息]";
+            case 1->msg==null?Clip.field(item,"content"):"[文字消息]";
             case 2->"[图片]";
             case 5->"[撤回了一条消息]";
             default->"[暂不支持的消息类型]";
@@ -113,10 +126,26 @@ final class ChatPage extends Page {
             ImageView face=Photos.make(a,peer.avatar);cut(face,20);
             line.addView(face,marg(dp(36),dp(36),0,0,dp(9),0));click(face,a::pop);
         }
-        TextView bubble=multi(text(a,textOf(msg),15,ink),80);bubble.setTextIsSelectable(true);
+        JSONObject content=payload(msg);
+        String url=msg.optInt("msg_type")==2?pictureUrl(content):"";
+        if(!url.isEmpty()){
+            int w=content.optInt("width"),h=content.optInt("height");
+            float ratio=w>0&&h>0?Math.max(.6f,Math.min(2.4f,(float)w/h)):1f;
+            int width=Math.min(dp(180),getResources().getDisplayMetrics().widthPixels/2);
+            GalleryImage.Tile photo=new GalleryImage.Tile(a,url,true);
+            cut(photo,10);photo.setContentDescription("查看聊天图片");
+            click(photo,()->{
+                if(current()&&api.valid())a.push(new PicturesPage(a,Collections.singletonList(url),0,
+                    src->Photos.chatPicture(a.getApplicationContext(),src,true)));
+            });
+            line.addView(photo,lin(width,Math.round(width/ratio)));
+            return wrap;
+        }
+        TextView bubble=multi(text(a,textOf(msg,content),15,ink),80);bubble.setTextIsSelectable(true);
         bubble.setMaxWidth(Math.min(dp(340),(int)(getResources().getDisplayMetrics().widthPixels*.7f)));
         bubble.setBackground(round(mine?pinkTint:paper,11));pad(bubble,12,10,12,10);
-        line.addView(bubble,lin(W,W));Emotes.bind(bubble,0,null);return wrap;
+        line.addView(bubble,lin(W,W));
+        Emotes.bind(bubble,0,Emotes.read(content==null?null:content.optJSONObject("emote")));return wrap;
     }
     @Override void onForeground(){if(!api.valid())post(()->{if(current())a.pop();});}
     @Override void accountChanged(){

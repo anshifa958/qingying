@@ -151,7 +151,7 @@ final class CreatorPage extends Page {
         JSONObject level=user==null?null:user.optJSONObject("level_info");
         if(level!=null){
             TextView tag=strong(label(a,"LV"+level.optInt("current_level"),9,WHITE));
-            tag.setBackground(round(0xfffa8754,3));tag.setMinWidth(dp(26));pad(tag,3,0,3,0);identity.addView(tag,marg(W,Math.max(dp(13),textRoom(a,9)),dp(7),0,0,0));
+            tag.setBackground(round(level.optInt("current_level")>=6?LEVEL_SIX:0xfffa8754,3));tag.setMinWidth(dp(26));pad(tag,3,0,3,0);identity.addView(tag,marg(W,Math.max(dp(13),textRoom(a,9)),dp(7),0,0,0));
         }
         String official=verificationText(user);
         TextView detail=label(a,expanded?"收起":"详情",12,BLUE);

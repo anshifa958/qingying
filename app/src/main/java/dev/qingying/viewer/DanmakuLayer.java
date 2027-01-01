@@ -15,6 +15,7 @@ final class DanmakuLayer extends View {
     private final Paint frame=new Paint(Paint.ANTI_ALIAS_FLAG);
     private List<DmPacket.Line> raw=Collections.emptyList(),lines=Collections.emptyList();
     private final List<Flying> flying=new ArrayList<>();
+    private final EmoteMotion.Lanes animations=new EmoteMotion.Lanes(this);
     private final ArrayDeque<DmPacket.Line> liveQueue=new ArrayDeque<>();
     private final ArrayDeque<DmPacket.Line> echoes=new ArrayDeque<>();
     private boolean live,landscape;
@@ -46,7 +47,7 @@ final class DanmakuLayer extends View {
         bind(0,active);live=true;origin=SystemClock.uptimeMillis();
     }
     // HLS timestamps can jump at each manifest refresh. Schedule chat by local arrival time.
-    void receive(String message,int color,Map<String,String> emotes,boolean own){
+    void receive(String message,int color,Map<String,EmoteSource> emotes,boolean own){
         if(!live||!enabled||message==null||message.isEmpty()||!isShown())return;
         DmPacket.Line line=new DmPacket.Line();
         line.ms=(int)(SystemClock.uptimeMillis()-origin);line.color=color;line.text=message;
@@ -57,7 +58,7 @@ final class DanmakuLayer extends View {
     }
     void enable(boolean yes){enabled=yes;resetClock();}
     void resetClock(){clock.reset();jump();}
-    void jump(){removeCallbacks(wake);flying.clear();liveQueue.clear();echoes.clear();next=0;invalidate();}
+    void jump(){removeCallbacks(wake);animations.clear();flying.clear();liveQueue.clear();echoes.clear();next=0;invalidate();}
     void close(){
         if(preferences!=null){preferences.dismiss();preferences=null;}
         live=false;
@@ -108,9 +109,13 @@ final class DanmakuLayer extends View {
     }
     void freeze(){
         if(live){jump();return;}
-        clock.freeze(SystemClock.uptimeMillis());removeCallbacks(wake);
+        clock.freeze(SystemClock.uptimeMillis());removeCallbacks(wake);animations.clear();
     }
-    @Override protected void onDetachedFromWindow(){removeCallbacks(wake);super.onDetachedFromWindow();}
+    @Override protected void onDetachedFromWindow(){removeCallbacks(wake);animations.clear();super.onDetachedFromWindow();}
+    @Override public void onVisibilityAggregated(boolean shown){
+        super.onVisibilityAggregated(shown);
+        if(!shown)animations.clear();
+    }
     void settings(NativePlayer p){
         if(!owner.current()||!p.canDanmaku()||p.inPip||preferences!=null&&preferences.isShowing())return;
         preferences=new DanmakuSettings(p).show();
@@ -166,7 +171,7 @@ final class DanmakuLayer extends View {
     }
     private void drawLine(Canvas canvas,Flying f,float x){
         if(f.rich==null)canvas.drawText(f.display,x,f.y,pen);
-        else f.rich.draw(canvas,x,f.y,pen);
+        else f.rich.draw(canvas,x,f.y,pen,live||clock.running()?animations:null);
     }
     void relayout(){
         float font=fontSize();
@@ -303,6 +308,7 @@ final class DanmakuLayer extends View {
             pen.setColor(0xff151515);pen.setAlpha(alpha);drawLine(c,f,x);
             pen.setStyle(Paint.Style.FILL);pen.setColor(color?0xff000000|f.line.color:WHITE);pen.setAlpha(alpha);drawLine(c,f,x);
         }
+        animations.finish();
         if(!flying.isEmpty()){
             if(live||clock.running())postInvalidateOnAnimation();
         }else if(!live)scheduleNext(stamp);

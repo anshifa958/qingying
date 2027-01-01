@@ -15,7 +15,7 @@ final class PhotoGrid {
         List<String> sources=new ArrayList<>();
         for(int i=0;i<pics.length();i++){
             JSONObject p=pics.optJSONObject(i);if(p==null)continue;
-            String src=Clip.norm(Clip.or(Clip.field(p,"url"),Clip.or(Clip.field(p,"src"),Clip.field(p,"img_src"))));
+            String src=Clip.norm(Clip.or(Clip.field(p,"gif_url"),Clip.or(Clip.field(p,"url"),Clip.or(Clip.field(p,"src"),Clip.field(p,"img_src")))));
             if(src.isEmpty())continue;
             int width=p.optInt("width",p.optInt("img_width")),height=p.optInt("height",p.optInt("img_height"));
             if(sources.isEmpty()&&width>0&&height>0)aspect=Math.min(2.2f,Math.max(compact?.7f:.82f,width/(float)height));
@@ -33,8 +33,8 @@ final class PhotoGrid {
                 String url=sources.get(index);
                 String path=android.net.Uri.parse(url).getPath();
                 String name=path==null?"":path.toLowerCase(Locale.ROOT);
-                boolean still=name.endsWith(".jpg")||name.endsWith(".jpeg")||name.endsWith(".png");
-                tile.addView(still?Photos.make(a,url):new GalleryImage.Tile(a,url),box(M,M));
+                // A CDN suffix is only a hint for the badge. Decode the original bytes for every tile.
+                tile.addView(new GalleryImage.Tile(a,url),box(M,M));
                 if(name.endsWith(".gif")){
                     wideGif=n==1&&aspect>1.5f;
                     TextView gif=label(a,"GIF",10,WHITE);gif.setBackground(round(0x99000000,4));

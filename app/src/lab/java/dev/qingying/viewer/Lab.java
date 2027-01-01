@@ -614,7 +614,7 @@ public final class Lab extends Application implements Application.ActivityLifecy
             check(!first.next&&first.items.size()==3,"Short subscription");
             check(collection.label().equals("合集")&&new FavoriteSubscriptions.Item(info.put("type",11)).label().equals("收藏夹"),"Mixed subscription types");
             JSONObject faces=new JSONObject().put("[星星眼]",new JSONObject().put("url","//i0.hdslb.com/bfs/emote/fixture.png"));
-            check(Emotes.read(faces).get("[星星眼]").startsWith("https://"),"Normalize emote URL");
+            check(Emotes.read(faces).get("[星星眼]").still().startsWith("https://"),"Normalize emote URL");
             check(Emotes.read(new JSONObject().put("[测试]",new JSONObject().put("url","file:///tmp/bad"))).isEmpty(),"Skip non-web emotes");
             org.json.JSONArray style=new org.json.JSONArray().put(15,new JSONObject().put("extra",new JSONObject().put("emots",faces).toString()));
             check(Emotes.live("好[星星眼]",style).containsKey("[星星眼]"),"Inline live emote");

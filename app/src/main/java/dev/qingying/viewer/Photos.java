@@ -13,6 +13,7 @@ import java.security.*;
 import java.util.*;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Future;
 import java.util.function.Consumer;
 
 /** Bounded, per-URL coalesced cover cache. Never caches playback. */
@@ -22,6 +23,9 @@ final class Photos {
         protected int sizeOf(String k,Bitmap b){return b.getAllocationByteCount();}
     };
     private static final Map<String,List<Consumer<Bitmap>>> listeners=new HashMap<>();
+    // The first-frame bitmap alone loses the file type, and CDN paths may omit the extension.
+    private static final Set<Bitmap> motionCandidates=Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
+    static boolean mayAnimate(Bitmap preview){return preview!=null&&motionCandidates.contains(preview);}
     private static final Object[] locks=new Object[64];
     static {for(int i=0;i<locks.length;i++)locks[i]=new Object();}
     private static final java.util.concurrent.atomic.AtomicInteger writes=new java.util.concurrent.atomic.AtomicInteger();
@@ -144,10 +148,31 @@ final class Photos {
         }
     }
     static Drawable picture(Context c,String src,boolean full)throws Exception{
-        return read(c,Clip.norm(src),file->{
-            if(Build.VERSION.SDK_INT>=28)return modern(file,full);
-            Bitmap image=bitmap(file,full);
-            return image==null?null:new BitmapDrawable(c.getResources(),image);
+        return read(c,Clip.norm(src),file->decode(c,file,full));
+    }
+    // Private messages do not populate the shared thumbnail or disk cache.
+    static Drawable chatPicture(Context c,String src,boolean full)throws Exception{
+        File tmp=File.createTempFile("chat-",".tmp",c.getCacheDir());
+        try{
+            Bili.downloadImage(src,tmp);
+            return decode(c,tmp,full);
+        }finally{tmp.delete();}
+    }
+    private static Drawable decode(Context c,File file,boolean full)throws IOException{
+        if(Build.VERSION.SDK_INT>=28)return modern(file,full);
+        Bitmap image=bitmap(file,full);
+        return image==null?null:new BitmapDrawable(c.getResources(),image);
+    }
+    static Future<?> thumbnail(Context context,String url,boolean chat,Consumer<Drawable> result){
+        Context app=context.getApplicationContext();
+        int current=generation;
+        return queue.submit(()->{
+            Drawable image;
+            try{image=chat?chatPicture(app,url,false):picture(app,url,false);}
+            catch(Exception ignored){image=null;}
+            Drawable ready=image;
+            if(!Thread.currentThread().isInterrupted())
+                Bili.MAIN.post(()->result.accept(current==generation?ready:null));
         });
     }
     @android.annotation.TargetApi(28)
@@ -171,7 +196,10 @@ final class Photos {
         BitmapFactory.decodeFile(f.getPath(),o);
         if(o.outWidth<1||o.outHeight<1)return null;
         o.inJustDecodeBounds=false;o.inSampleSize=sample(o.outWidth,o.outHeight,full);
-        return BitmapFactory.decodeFile(f.getPath(),o);
+        Bitmap preview=BitmapFactory.decodeFile(f.getPath(),o);
+        if(preview!=null&&("image/gif".equals(o.outMimeType)||"image/webp".equals(o.outMimeType)))
+            motionCandidates.add(preview);
+        return preview;
     }
     static String digest(String s)throws Exception{
         byte[] hash=MessageDigest.getInstance("SHA-256").digest(s.getBytes("UTF-8"));

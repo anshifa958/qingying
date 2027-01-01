@@ -131,10 +131,10 @@ final class LiveRoomPanel extends LinearLayout implements LiveChat.Listener {
         append(user,message,recent,null);
     }
     private static final class Rich {
-        final java.util.Map<String,String> emotes;
-        Rich(java.util.Map<String,String> emotes){this.emotes=emotes;}
+        final java.util.Map<String,EmoteSource> emotes;
+        Rich(java.util.Map<String,EmoteSource> emotes){this.emotes=emotes;}
     }
-    private void append(String user,String message,boolean recent,java.util.Map<String,String> emotes){
+    private void append(String user,String message,boolean recent,java.util.Map<String,EmoteSource> emotes){
         if(!active||closed||!page.current()||message.isEmpty())return;
         SpannableStringBuilder item=new SpannableStringBuilder();
         if(recent)item.append("近期  ",new ForegroundColorSpan(sub),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
@@ -174,7 +174,10 @@ final class LiveRoomPanel extends LinearLayout implements LiveChat.Listener {
             if(old==null){
                 row=multi(text(a,"",14,ink),8);pad(row,15,6,15,6);
                 row.setLayoutParams(new AbsListView.LayoutParams(M,W));
-            }else row=(TextView)old;
+            }else{
+                row=(TextView)old;
+                Emotes.unbind(row);
+            }
             CharSequence item=getItem(i);row.setText(item);
             if(!(item instanceof Spanned value))return row;
             Rich[] spans=value.getSpans(0,value.length(),Rich.class);

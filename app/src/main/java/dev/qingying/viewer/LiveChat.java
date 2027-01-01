@@ -153,7 +153,7 @@ final class LiveChat implements AutoCloseable {
     static final class Text {
         final String user,text;
         boolean own;
-        java.util.Map<String,String> emotes=java.util.Collections.emptyMap();
+        java.util.Map<String,EmoteSource> emotes=java.util.Collections.emptyMap();
         final int color;
         Text(String user,String text,int color){this.user=user;this.text=text;this.color=color;}
         static Text from(Object user,Object message,Object rgb){

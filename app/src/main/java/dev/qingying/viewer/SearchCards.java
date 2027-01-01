@@ -36,7 +36,7 @@ final class SearchCards {
         LinearLayout meta=row(a);
         if(e.level>0){
             TextView level=strong(label(a,"LV"+e.level,8,WHITE));
-            level.setBackground(round(e.level>=6?0xfffa3a40:e.level==5?0xffff7645:0xffffad68,2));
+            level.setBackground(round(e.level>=6?LEVEL_SIX:e.level==5?0xffff7645:0xffffad68,2));
             meta.addView(level,marg(dp(20),dp(10),dp(5),0,0,0));
         }
         if(live&&!featured){

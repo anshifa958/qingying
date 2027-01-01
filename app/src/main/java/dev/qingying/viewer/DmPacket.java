@@ -11,7 +11,7 @@ final class DmPacket {
         long likes;
         String text="",id="";
         boolean own;
-        Map<String,String> emotes;
+        Map<String,EmoteSource> emotes;
     }
     private static Line read(Proto in,String viewer)throws IOException{
         Line line=new Line();

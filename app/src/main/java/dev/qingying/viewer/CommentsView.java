@@ -1,7 +1,11 @@
 package dev.qingying.viewer;
 
 import android.content.*;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Typeface;
 import android.text.*;
+import android.text.style.ReplacementSpan;
 import android.text.style.ForegroundColorSpan;
 import android.text.style.ClickableSpan;
 import android.net.Uri;
@@ -193,7 +197,7 @@ final class CommentsView extends LinearLayout{
         JSONArray pictures=content.optJSONArray("pictures");
         final String msg=readable(message);
         long uid=authorId(item);
-        boolean uploader=uid>0&&uid==target().author;
+        boolean uploader=isUploader(uid,target().author);
         boolean inThread=detail!=null;
         LinearLayout wrapper=row(a);wrapper.setGravity(TOP);pad(wrapper,inThread?10:12,10,12,inThread?0:8);
         CreatorAvatar face=new CreatorAvatar(a,Clip.norm(member.optString("avatar","")),CreatorAvatar.verification(member));
@@ -203,8 +207,11 @@ final class CommentsView extends LinearLayout{
         boolean premium=vip!=null&&vip.optInt("vipStatus")>0;
         LinearLayout names=row(a);TextView user=text(a,name,12.3f,uploader||premium?PINK:ink);
         names.addView(user,weight(W,M));
-        if(level!=null)badge(names,"LV"+level.optInt("current_level"),level.optInt("current_level")>=5?0xffff8159:0xff69bcdb);
         if(uploader)badge(names,"UP",PINK);
+        if(level!=null){
+            int rank=level.optInt("current_level");
+            badge(names,"LV"+rank,rank>=6?LEVEL_SIX:rank==5?0xffff8159:0xff69bcdb);
+        }
         if(SentPosts.mine(item,viewer))badge(names,"我",PINK);
         inside.addView(names,lin(W,Math.max(inThread?dp(20):ux(32),textRoom(a,12.3f))));
         if(uid>0){
@@ -285,6 +292,23 @@ final class CommentsView extends LinearLayout{
         long uid=ReplyTarget.uid(reply);
         return uid>0?uid:ReplyTarget.uid(reply.optJSONObject("member"));
     }
+    static boolean isUploader(long uid,long author){return uid>0&&uid==author;}
+    /** Draw the badge inline so wrapping, selection and the nickname link keep their offsets. */
+    private static final class UpBadge extends ReplacementSpan {
+        private final Paint pen=new Paint(Paint.ANTI_ALIAS_FLAG);
+        UpBadge(){pen.setTypeface(Typeface.DEFAULT_BOLD);pen.setTextAlign(Paint.Align.CENTER);}
+        @Override public int getSize(Paint p,CharSequence text,int start,int end,Paint.FontMetricsInt fm){
+            return Math.round(p.getTextSize()*1.34f);
+        }
+        @Override public void draw(Canvas c,CharSequence text,int start,int end,float x,int top,int baseline,int bottom,Paint p){
+            float em=p.getTextSize(),mid=baseline+(p.ascent()+p.descent())*.5f;
+            float left=x+em*.18f,right=x+em*1.21f;
+            pen.setColor(PINK);
+            c.drawRoundRect(left,mid-em*.35f,right,mid+em*.35f,em*.12f,em*.12f,pen);
+            pen.setTextSize(em*.58f);pen.setColor(WHITE);
+            c.drawText("UP",(left+right)/2,mid-(pen.ascent()+pen.descent())/2,pen);
+        }
+    }
     private void preview(LinearLayout host,JSONObject item){
         host.removeAllViews();
         List<JSONObject> nested=a.account.sent.merge(target().query(),ReplyTarget.reply(item),item.optJSONArray("replies"));
@@ -297,10 +321,12 @@ final class CommentsView extends LinearLayout{
                 JSONObject reply=nested.get(k);
                 String author=Clip.field(reply.optJSONObject("member"),"uname"),say=readable(Clip.field(reply.optJSONObject("content"),"message"));
                 if(say.isEmpty())continue;
-                String prefix=author.isEmpty()?"":author+": ";
+                long uid=authorId(reply);
+                boolean uploader=!author.isEmpty()&&isUploader(uid,target().author);
+                String prefix=author.isEmpty()?"":author+(uploader?" UP":"")+": ";
                 SpannableString s=new SpannableString(prefix+say);
                 if(!author.isEmpty()){
-                    long uid=authorId(reply);
+                    if(uploader)s.setSpan(new UpBadge(),author.length(),prefix.length()-2,Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                     s.setSpan(new ClickableSpan(){
                         @Override public void updateDrawState(TextPaint p){p.setColor(commentLink);p.setUnderlineText(false);}
                         @Override public void onClick(View v){

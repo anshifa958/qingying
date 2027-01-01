@@ -130,7 +130,7 @@ final class MobileReplies {
         while(in.next()){
             if(in.field==1)result.put("message",in.text());
             else if(in.field==2||in.field==3||in.field==7){
-                Proto pair=in.child();String key="",value="";
+                Proto pair=in.child();String key="",value="",gif="";
                 while(pair.next()){
                     if(pair.field==1)key=pair.text();
                     else if(pair.field==2){
@@ -138,13 +138,17 @@ final class MobileReplies {
                         else if(in.field==7)value=Long.toString(pair.number);
                         else{
                             Proto emoji=pair.child();
-                            while(emoji.next())if(emoji.field==2)value=emoji.text();
+                            while(emoji.next()){
+                                if(emoji.field==2)value=emoji.text();
+                                else if(emoji.field==7)gif=emoji.text();
+                            }
                         }
                     }
                 }
-                if(!key.isEmpty()&&!value.isEmpty()){
-                    if(in.field==7)at.put(key,value);
-                    else if(in.field==3)emotes.put(key,new JSONObject().put("url",value));
+                if(!key.isEmpty()){
+                    if(in.field==7&&!value.isEmpty())at.put(key,value);
+                    else if(in.field==3&&(!value.isEmpty()||!gif.isEmpty()))
+                        emotes.put(key,new JSONObject().put("url",value).put("gif_url",gif));
                 }
             }else if(in.field==9){
                 Proto picture=in.child();JSONObject image=new JSONObject();
