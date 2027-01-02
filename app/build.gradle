@@ -2,8 +2,8 @@ plugins { id 'com.android.application' }
 def passportSdk = providers.gradleProperty('qyPassportSdk').orNull
 // These settings describe this Android build. No platform credentials belong in Gradle.
 def androidId = providers.gradleProperty('qyAndroidId').getOrElse('dev.qingying.viewer')
-def humanVersion = providers.gradleProperty('qyVersionName').getOrElse('0.2.26')
-def numericVersion = providers.gradleProperty('qyVersionCode').getOrElse('30')
+def humanVersion = providers.gradleProperty('qyVersionName').getOrElse('0.2.27')
+def numericVersion = providers.gradleProperty('qyVersionCode').getOrElse('31')
 def distributionChannel = providers.gradleProperty('qyChannel').getOrElse('qingying')
 def requestLocale = providers.gradleProperty('qyLocale').getOrElse('auto')
 if (!(androidId ==~ /[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+/) || androidId.size() > 180)

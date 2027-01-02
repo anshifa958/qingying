@@ -6,7 +6,6 @@ import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.text.*;
 import android.text.style.ReplacementSpan;
-import android.text.style.ForegroundColorSpan;
 import android.text.style.ClickableSpan;
 import android.net.Uri;
 import android.view.*;
@@ -40,8 +39,8 @@ final class CommentsView extends LinearLayout{
         super(page.a);video=v;post=d;a=page.a;owner=page;setOrientation(VERTICAL);
         head=row(a);pad(head,12,0,12,0);
         heading=text(a,"热门评论",12.6f,ink);head.addView(heading,weight(0,M));
-        head.addView(icon(a,"sort",muted,15),lin(ux(32),M));order=label(a," 按热度",12.4f,muted);
-        head.addView(order,lin(W,M));click(head,()->{hot=!hot;reload();});
+        order=label(a," 按热度",12.4f,muted);
+        addSortButton(head,order,15,ux(32),()->{hot=!hot;reload();});
         sc=scroll(a);body=col(a);
         if(post==null){
             addView(head,lin(M,ux(64)));sc.addView(body);
@@ -60,6 +59,13 @@ final class CommentsView extends LinearLayout{
         compose=text(a,"尊重是评论打动人心的入场券",13,muted);
         LinearLayout input=inputBar(compose,this::write);addView(input,lin(M,ux(86)));
         if(post!=null&&post.target.disabled)input.setVisibility(GONE);
+    }
+    private void addSortButton(LinearLayout header,TextView label,int iconSize,int iconWidth,Runnable toggle){
+        LinearLayout button=row(a);
+        button.addView(icon(a,"sort",muted,iconSize),lin(iconWidth,M));
+        button.addView(label,lin(W,M));
+        click(button,toggle);
+        header.addView(button,lin(W,M));
     }
     private LinearLayout inputBar(TextView hint,Runnable open){
         LinearLayout input=row(a);pad(input,12,0,8,0);
@@ -220,7 +226,7 @@ final class CommentsView extends LinearLayout{
         }
         inside.addView(new TimeLabel(a,item),lin(M,Math.max(inThread?dp(16):ux(34),textRoom(a,11))));
         SpannableStringBuilder styled=new SpannableStringBuilder();
-        if(pinned){styled.append("置顶  ");styled.setSpan(new ForegroundColorSpan(PINK),0,2,Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);}
+        if(pinned)styled.append("置顶 ",new PinnedBadge(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         int offset=styled.length();styled.append(msg);
         Runnable respond=()->reply(item,root);
         TextView text=multi(text(a,styled,inThread?15:14.3f,ink),10);text.setLineSpacing(dp(3),1);
@@ -293,6 +299,29 @@ final class CommentsView extends LinearLayout{
         return uid>0?uid:ReplyTarget.uid(reply.optJSONObject("member"));
     }
     static boolean isUploader(long uid,long author){return uid>0&&uid==author;}
+    private static final class PinnedBadge extends ReplacementSpan {
+        private final Paint pen=new Paint(Paint.ANTI_ALIAS_FLAG);
+        PinnedBadge(){pen.setTextAlign(Paint.Align.CENTER);}
+        @Override public int getSize(Paint p,CharSequence text,int start,int end,Paint.FontMetricsInt fm){
+            float em=p.getTextSize();
+            if(fm!=null){
+                float mid=(p.ascent()+p.descent())*.5f;
+                fm.ascent=Math.min(fm.ascent,(int)Math.floor(mid-em*.7f));
+                fm.descent=Math.max(fm.descent,(int)Math.ceil(mid+em*.7f));
+                fm.top=Math.min(fm.top,fm.ascent);fm.bottom=Math.max(fm.bottom,fm.descent);
+            }
+            return Math.round(em*2.38f);
+        }
+        @Override public void draw(Canvas c,CharSequence text,int start,int end,float x,int top,int baseline,int bottom,Paint p){
+            float em=p.getTextSize(),mid=baseline+(p.ascent()+p.descent())*.5f;
+            float center=x+em*1.19f,stroke=em*.07f,radius=em*.19f;
+            float halfWidth=em*1.12f-stroke/2,halfHeight=em*.7f-stroke/2;
+            pen.setColor(PINK);pen.setStyle(Paint.Style.STROKE);pen.setStrokeWidth(stroke);
+            c.drawRoundRect(center-halfWidth,mid-halfHeight,center+halfWidth,mid+halfHeight,radius,radius,pen);
+            pen.setStyle(Paint.Style.FILL);pen.setTextSize(em*.84f);
+            c.drawText("置顶",center,mid-(pen.ascent()+pen.descent())*.5f,pen);
+        }
+    }
     /** Draw the badge inline so wrapping, selection and the nickname link keep their offsets. */
     private static final class UpBadge extends ReplacementSpan {
         private final Paint pen=new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -431,10 +460,8 @@ final class CommentsView extends LinearLayout{
             View gap=space(a);gap.setBackgroundColor(back);list.addView(gap,lin(M,dp(10)));
             LinearLayout section=row(a);pad(section,12,3,12,0);
             section.addView(count,weight(0,M));total(parent.optLong("rcount",-1));
-            LinearLayout order=row(a);order.setGravity(END|CENTER_VERTICAL);
-            order.addView(icon(a,"sort",muted,14),lin(dp(16),M));order.addView(sort,lin(W,M));
-            click(order,()->{byHeat=!byHeat;reload();});
-            section.addView(order,lin(dp(66),M));list.addView(section,lin(M,dp(31)));
+            addSortButton(section,sort,14,dp(16),()->{byHeat=!byHeat;reload();});
+            list.addView(section,lin(M,dp(31)));
             list.addView(replies,lin(M,W));
             panel.addView(inputBar(text(a,"友善评论，真诚交流",13,muted),()->reply(parent,null)),lin(M,ux(86)));
         }
